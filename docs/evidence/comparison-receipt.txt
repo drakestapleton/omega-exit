@@ -1,0 +1,37 @@
+=== omega-exit Side-by-Side Measurement Receipt ===
+Date (UTC): 2026-12-07T19:48:02Z
+Host OS:    Darwin 25.6.0 arm64
+
+--- 1. Binary & App Disk Footprint ---
+  omega-exit-client-macos           166112 bytes (162.2 KiB)
+  omega-exit-client-a64linux        110032 bytes (107.5 KiB)
+  omega-exit-client-x86linux        667251 bytes (651.6 KiB)
+  omega-exit-server-a64linux        120216 bytes (117.4 KiB)
+  omega-exit-server-x86linux        718219 bytes (701.4 KiB)
+  NordVPN.app                       623352 KiB   (608.7 MiB)
+  Tailscale.app                      76892 KiB   (75.1 MiB)
+
+--- 2. Dynamic Library Dependencies ---
+  omega-exit-client-macos (otool -L):
+    omega-exit-client-macos:
+    	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)
+  omega-exit-server-a64linux: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, no section header
+  omega-exit-server-x86linux: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header
+  omega-exit-client-a64linux: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, no section header
+  omega-exit-client-x86linux: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header
+
+--- 3. Idle Background RAM (Resident Set Size) ---
+  omega-exit-client-macos (live active streams=10): 11792 KiB total RSS (11.52 MiB; avg 1179 KiB/stream; 0 B when idle via launchd socket activation)
+  NordVPN background daemons (disconnected/app closed): 25312 KiB RSS (24.7 MiB)
+       RSS COMM
+    10336 KiB  com.nordvpn.macos.helper
+    14976 KiB  com.nordvpn.macos.Shield
+
+--- 4. Live Network Latency & 25 MB Cloudflare Throughput ---
+  Direct ISP baseline (no proxy, 25 MB Cloudflare download):
+    size=25000000B time=0.685683s speed=36459996B/s
+    throughput=291.7 Mbps
+  omega-exit active SOCKS5 (127.0.0.1:1080): country=CA region=Quebec (IP/city redacted)
+    size=25000000B time=5.409171s speed=4621780B/s
+    throughput=37.0 Mbps
+  Commercial VPN (NordVPN) live throughput: NOT_RUN (disconnected / not logged in during this measurement)

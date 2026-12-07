@@ -1,0 +1,7 @@
+keys/
+*.key
+nodes.tsv
+active_node
+chrome-profile/
+*.tmp
+.DS_Store

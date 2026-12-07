@@ -1,0 +1,508 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/exit_client_linux.om
+note Pure seeded OM-2 Linux (x86linux & a64linux static ELF) SOCKS5 -> OMTN01 Encrypted Exit Client.
+note Zero C, zero libc, zero Go, zero Tailscale. Works natively on Linux desktops, servers, Raspberry Pi, and Windows WSL 2.
+
+const EX_F_OPEN_EXIT ulong 7
+const EX_MAX_CHILDREN ulong 64
+
+text ecl_use "usage:\n  omega-exit-client keygen <prefix>\n  omega-exit-client selftest\n  omega-exit-client connect <listen_ip:port> --server <srv_ip:port> --key <client.key|hex> --peer <srv.pub|hex>\n"
+text ecl_c_kgen "keygen"
+text ecl_c_self "selftest"
+text ecl_c_conn "connect"
+text ecl_f_srv "--server"
+text ecl_f_key "--key"
+text ecl_f_peer "--peer"
+text ecl_ext_key ".key"
+text ecl_ext_pub ".pub"
+text ecl_kgen_ok "OMEGA-EXIT KEYGEN OK pub="
+text ecl_kgen_err "omega-exit-client: keygen failed\n"
+text ecl_self_ok "OMEGA-EXIT-CLIENT SELFTEST PASS x25519=rfc7748 ed25519=rfc8032 aead=rfc8439\n"
+text ecl_self_fail "OMEGA-EXIT-CLIENT SELFTEST FAIL\n"
+text ecl_ready1 "OMEGA-EXIT-CLIENT LISTEN ip="
+text ecl_ready2 " port="
+text ecl_ready3 " server="
+text ecl_colon ":"
+text ecl_err_pre "omega-exit-client: FAIL code="
+text ecl_rfc_a "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+text ecl_rfc_b "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+text ecl_rfc_ss "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+
+global ecl_srv_ip ulong 1
+global ecl_srv_port ulong 1
+global ecl_active ulong 1
+global ecl_req uchar 300
+global ecl_rlen ulong 1
+global ecl_tport ulong 1
+
+fn ecl_arg_eq idx ulong want view uchar * to bool
+b = new uchar 512 0
+n = pl_arg idx b
+if lt n 0
+ret false
+end
+ret ul_streq b ulong n want
+end
+
+fn ecl_join_suffix base view uchar * blen ulong suf view uchar * dst edit uchar 4096 to ulong
+sl = len suf
+if gt add blen sl 4090
+ret 0
+end
+for i ulong blen bound 4096
+put dst i get base i
+end
+for i ulong sl bound 32
+put dst add blen i get suf i
+end
+ret add blen sl
+end
+
+fn ecl_write_hex_file path view uchar * data view uchar 32 mode int to bool
+hbuf = new uchar 65 0
+ul_hex_encode_32 data part hbuf 0 64
+put hbuf 64 10
+fd = pl_open_wr path mode
+if lt fd 0
+for i ulong 65
+put hbuf i 0
+end
+ret false
+end
+ok = ul_write_all_fd int fd hbuf 0 65
+pl_close int fd
+for i ulong 65
+put hbuf i 0
+end
+ret ok
+end
+
+fn ecl_do_keygen prefix view uchar * plen ulong to int
+sd = new uchar 32 0
+pk = new uchar 32 0
+path = new uchar 4096 0
+if or eq plen 0 gt plen 4000
+ul_eputs ecl_kgen_err
+ret 2
+end
+if ne pl_random sd 0 32 32
+ul_eputs ecl_kgen_err
+ret 3
+end
+ues_pubkey sd pk
+kl = ecl_join_suffix prefix plen ecl_ext_key path
+ok1 = ecl_write_hex_file part path 0 kl sd 384
+for i ulong 32
+put sd i 0
+end
+if not ok1
+ul_eputs ecl_kgen_err
+ret 3
+end
+pl = ecl_join_suffix prefix plen ecl_ext_pub path
+if not ecl_write_hex_file part path 0 pl pk 420
+ul_eputs ecl_kgen_err
+ret 3
+end
+ul_puts ecl_kgen_ok
+ul_put_hex pk 0 32
+ul_puts ul_nl
+ul_flush 1
+ret 0
+end
+
+fn ecl_do_selftest to int
+sa = new uchar 32 0
+sb = new uchar 32 0
+pa = new uchar 32 0
+pb = new uchar 32 0
+ss1 = new uchar 32 0
+ss2 = new uchar 32 0
+exp = new uchar 32 0
+if not ul_hex_decode_32 ecl_rfc_a 0 sa
+ret 1
+end
+if not ul_hex_decode_32 ecl_rfc_b 0 sb
+ret 1
+end
+if not ul_hex_decode_32 ecl_rfc_ss 0 exp
+ret 1
+end
+if ne x25519_base sa pa 1
+ret 1
+end
+if ne x25519_base sb pb 1
+ret 1
+end
+if ne x25519_scalarmult sa pb ss1 1
+ret 1
+end
+if ne x25519_scalarmult sb pa ss2 1
+ret 1
+end
+for i ulong 32
+if or ne get ss1 i get exp i ne get ss2 i get exp i
+ul_eputs ecl_self_fail
+ret 1
+end
+end
+ul_puts ecl_self_ok
+ul_flush 1
+ret 0
+end
+
+fn ecl_send_all fd int buf edit uchar * n ulong to bool
+off = ulong 0
+while lt off n bound 65536
+k = pl_sock_send fd buf off sub n off
+if le k 0
+ret false
+end
+off = add off ulong k
+end
+ret true
+end
+
+fn ecl_recv_all fd int buf edit uchar * need ulong tmo_ms long to bool
+got = ulong 0
+while lt got need bound 65536
+k = pl_sock_recv fd buf got sub need got tmo_ms
+if le k 0
+ret false
+end
+got = add got ulong k
+end
+ret true
+end
+
+fn ecl_socks_reply fd int rep uchar to void
+buf = new uchar 10 0
+put buf 0 5
+put buf 1 rep
+put buf 3 1
+ign = ecl_send_all fd buf 10
+end
+
+fn ecl_socks_handshake cfd int to bool
+io = new uchar 300 0
+if not ecl_recv_all cfd io 2 10000
+ret false
+end
+if ne get io 0 5
+ret false
+end
+nm = ulong get io 1
+if or eq nm 0 gt nm 255
+ret false
+end
+if not ecl_recv_all cfd io nm 10000
+ret false
+end
+put io 0 5
+put io 1 0
+if not ecl_send_all cfd io 2
+ret false
+end
+if not ecl_recv_all cfd io 4 10000
+ret false
+end
+if or ne get io 0 5 ne get io 1 1
+ecl_socks_reply cfd 7
+ret false
+end
+atyp = get io 3
+put ecl_req 0 atyp
+if eq atyp 1
+if not ecl_recv_all cfd io 4 10000
+ret false
+end
+for i ulong 4
+put ecl_req add 1 i get io i
+end
+put ecl_rlen 0 5
+else
+if eq atyp 3
+if not ecl_recv_all cfd io 1 10000
+ret false
+end
+dl = ulong get io 0
+if or eq dl 0 gt dl 253
+ecl_socks_reply cfd 1
+ret false
+end
+put ecl_req 1 uchar dl
+if not ecl_recv_all cfd io dl 10000
+ret false
+end
+for i ulong dl bound 256
+put ecl_req add 2 i get io i
+end
+put ecl_rlen 0 add 2 dl
+else
+ecl_socks_reply cfd 8
+ret false
+end
+end
+if not ecl_recv_all cfd io 2 10000
+ret false
+end
+port = or shl ulong get io 0 8 ulong get io 1
+if eq port 0
+ecl_socks_reply cfd 1
+ret false
+end
+put ecl_tport 0 port
+ret true
+end
+
+fn ecl_send_open_exit tfd int to ulong
+req = new uchar 300 0
+rl = get ecl_rlen 0
+for i ulong rl bound 300
+put req i get ecl_req i
+end
+ret tn_send_frame tfd EX_F_OPEN_EXIT get ecl_tport 0 req rl
+end
+
+fn ecl_wait_open_ok tfd int to bool
+meta = new ulong 5 0
+pay = new uchar 32768 0
+rc = tn_recv_frame tfd meta pay
+if or ne rc OMTN_OK ne get meta 0 TN_F_OPEN_OK
+ret false
+end
+ret true
+end
+
+fn ecl_handle_socks cfd int to void
+pl_set_sock_opts cfd false
+if not ecl_socks_handshake cfd
+pl_close cfd
+ret
+end
+tfd = pl_tcp_connect get ecl_srv_ip 0 get ecl_srv_port 0
+if lt tfd 0
+ecl_socks_reply cfd 4
+pl_close cfd
+ret
+end
+pl_set_sock_opts int tfd true
+rc = tn_handshake_client int tfd
+if ne rc OMTN_OK
+ecl_socks_reply cfd 1
+pl_close int tfd
+pl_close cfd
+ret
+end
+rc = ecl_send_open_exit int tfd
+if ne rc OMTN_OK
+ecl_socks_reply cfd 1
+tn_sess_zero
+pl_close int tfd
+pl_close cfd
+ret
+end
+if not ecl_wait_open_ok int tfd
+ecl_socks_reply cfd 5
+tn_sess_zero
+pl_close int tfd
+pl_close cfd
+ret
+end
+ecl_socks_reply cfd 0
+tn_relay_loop int tfd cfd
+pl_close int tfd
+pl_close cfd
+end
+
+fn ecl_reap to void
+for i ulong 64
+pid = pl_wait_wnohang
+if le pid 0
+break
+end
+cur = get ecl_active 0
+if gt cur 0
+put ecl_active 0 sub cur 1
+end
+end
+end
+
+fn ecl_accept_loop lfd int to int
+while true bound 9223372036854775807
+ecl_reap
+cfd = pl_tcp_accept_now lfd
+if lt cfd 0
+continue
+end
+if ge get ecl_active 0 EX_MAX_CHILDREN
+pl_close int cfd
+continue
+end
+pid = pl_fork
+if eq pid 0
+pl_close lfd
+ecl_handle_socks int cfd
+exit 0
+end
+if gt pid 0
+pl_close int cfd
+put ecl_active 0 add get ecl_active 0 1
+else
+pl_close int cfd
+end
+end
+ret 0
+end
+
+fn ecl_load_key_and_peer key_i ulong peer_i ulong to bool
+kb = new uchar 4096 0
+sd = new uchar 32 0
+pks = new uchar 1024 0
+cnt = new ulong 1 0
+kn = pl_arg key_i kb
+if le kn 0
+ret false
+end
+if not ul_load_hex32 kb ulong kn sd
+ret false
+end
+tn_set_my_seed sd
+for i ulong 32
+put sd i 0
+end
+pn = pl_arg peer_i kb
+if le pn 0
+ret false
+end
+if not ul_load_allowlist kb ulong pn pks cnt
+ret false
+end
+if eq get cnt 0 0
+ret false
+end
+for i ulong 1024
+put tn_allow_pks i get pks i
+end
+put tn_allow_cnt 0 get cnt 0
+ret true
+end
+
+fn ecl_load_server_addr srv_i ulong to ulong
+ab = new uchar 256 0
+sip = new ulong 1 0
+sport = new ulong 1 0
+sn = pl_arg srv_i ab
+if le sn 0
+ret OMTN_ERR_ARGS
+end
+rc = ul_parse_addr ab ulong sn sip sport false
+if ne rc OMTN_OK
+ret rc
+end
+put ecl_srv_ip 0 get sip 0
+put ecl_srv_port 0 get sport 0
+ret OMTN_OK
+end
+
+fn ecl_run_connect argc ulong to int
+ab = new uchar 256 0
+bip = new ulong 1 0
+bport = new ulong 1 0
+lport = new ulong 1 0
+srv_i = ulong 0
+key_i = ulong 0
+peer_i = ulong 0
+if lt argc 9
+ul_eputs ecl_use
+ret 2
+end
+an = pl_arg 2 ab
+if le an 0
+ret 2
+end
+rc = ul_parse_addr ab ulong an bip bport true
+if ne rc OMTN_OK
+ul_eputs ecl_err_pre
+ul_eput_u64 rc
+ul_eputs ul_nl
+ret int rc
+end
+i = ulong 3
+while lt i argc bound 32
+if and ecl_arg_eq i ecl_f_srv lt add i 1 argc
+srv_i = add i 1
+i = add i 2
+continue
+end
+if and ecl_arg_eq i ecl_f_key lt add i 1 argc
+key_i = add i 1
+i = add i 2
+continue
+end
+if and ecl_arg_eq i ecl_f_peer lt add i 1 argc
+peer_i = add i 1
+i = add i 2
+continue
+end
+ret 2
+end
+if or eq srv_i 0 or eq key_i 0 eq peer_i 0
+ret 2
+end
+rc = ecl_load_server_addr srv_i
+if ne rc OMTN_OK
+ul_eputs ecl_err_pre
+ul_eput_u64 rc
+ul_eputs ul_nl
+ret int rc
+end
+if not ecl_load_key_and_peer key_i peer_i
+ret 4
+end
+lfd = pl_tcp_listen get bip 0 get bport 0 lport
+if lt lfd 0
+ret 20
+end
+ul_puts ecl_ready1
+ul_print_ipv4 get bip 0
+ul_puts ecl_ready2
+ul_put_u64 get lport 0
+ul_puts ecl_ready3
+ul_print_ipv4 get ecl_srv_ip 0
+ul_puts ecl_colon
+ul_put_u64 get ecl_srv_port 0
+ul_puts ul_nl
+ul_flush 1
+ret ecl_accept_loop int lfd
+end
+
+fn main to long
+pb = new uchar 4096 0
+pl_init
+ac = pl_argc
+if lt ac 2
+ul_eputs ecl_use
+ret 2
+end
+argc = ulong ac
+if ecl_arg_eq 1 ecl_c_self
+ret long ecl_do_selftest
+end
+if ecl_arg_eq 1 ecl_c_kgen
+if lt argc 3
+ul_eputs ecl_use
+ret 2
+end
+pn = pl_arg 2 pb
+if le pn 0
+ret 2
+end
+ret long ecl_do_keygen pb ulong pn
+end
+if ecl_arg_eq 1 ecl_c_conn
+ret long ecl_run_connect argc
+end
+ul_eputs ecl_use
+ret 2
+end

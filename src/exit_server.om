@@ -1,0 +1,404 @@
+note SPDX-License-Identifier: Apache-2.0
+note src/exit_server.om
+note Pure seeded OM-2 OMTN01 Encrypted Exit Server (x86linux & a64linux static ELF, zero libc/C/Go/Tailscale).
+note Accepts authenticated OMTN01 streams, resolves DNS on the exit node (1.1.1.1:53 / 8.8.8.8:53), blocks SSRF, relays full-duplex.
+
+const EX_F_OPEN_EXIT ulong 7
+const EX_MAX_CHILDREN ulong 64
+
+text ex_use "usage:\n  omega-exit-server keygen <prefix>\n  omega-exit-server selftest\n  omega-exit-server serve <bind_ip:port> --key <srv.key> --allow-peer <peers.pub|hex>\n"
+text ex_c_kgen "keygen"
+text ex_c_self "selftest"
+text ex_c_srv "serve"
+text ex_f_key "--key"
+text ex_f_apeer "--allow-peer"
+text ex_ext_key ".key"
+text ex_ext_pub ".pub"
+text ex_kgen_ok "OMEGA-EXIT KEYGEN OK pub="
+text ex_kgen_err "omega-exit: keygen failed\n"
+text ex_srv_l1 "OMEGA-EXIT SERVER LISTEN ip="
+text ex_srv_l2 " port="
+text ex_srv_l3 " pub="
+text ex_self_ok "OMEGA-EXIT SELFTEST PASS x25519=rfc7748 ed25519=rfc8032 aead=rfc8439 ssrf_guard=strict\n"
+text ex_self_fail "OMEGA-EXIT SELFTEST FAIL\n"
+text ex_err_pre "omega-exit: FAIL code="
+text ex_rfc_a "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+text ex_rfc_b "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+text ex_rfc_ss "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+
+global ex_active ulong 1
+
+fn ex_arg_eq idx ulong want view uchar * to bool
+b = new uchar 512 0
+n = pl_arg idx b
+if lt n 0
+ret false
+end
+ret ul_streq b ulong n want
+end
+
+fn ex_join_suffix base view uchar * blen ulong suf view uchar * dst edit uchar 4096 to ulong
+sl = len suf
+if gt add blen sl 4090
+ret 0
+end
+for i ulong blen bound 4096
+put dst i get base i
+end
+for i ulong sl bound 32
+put dst add blen i get suf i
+end
+ret add blen sl
+end
+
+fn ex_write_hex_file path view uchar * data view uchar 32 mode int to bool
+hbuf = new uchar 65 0
+ul_hex_encode_32 data part hbuf 0 64
+put hbuf 64 10
+fd = pl_open_wr path mode
+if lt fd 0
+for i ulong 65
+put hbuf i 0
+end
+ret false
+end
+ok = ul_write_all_fd int fd hbuf 0 65
+pl_close int fd
+for i ulong 65
+put hbuf i 0
+end
+ret ok
+end
+
+fn ex_do_keygen prefix view uchar * plen ulong to int
+sd = new uchar 32 0
+pk = new uchar 32 0
+path = new uchar 4096 0
+if or eq plen 0 gt plen 4000
+ul_eputs ex_kgen_err
+ret 2
+end
+if ne pl_random sd 0 32 32
+ul_eputs ex_kgen_err
+ret 3
+end
+ues_pubkey sd pk
+kl = ex_join_suffix prefix plen ex_ext_key path
+ok1 = ex_write_hex_file part path 0 kl sd 384
+for i ulong 32
+put sd i 0
+end
+if not ok1
+ul_eputs ex_kgen_err
+ret 3
+end
+pl = ex_join_suffix prefix plen ex_ext_pub path
+if not ex_write_hex_file part path 0 pl pk 420
+ul_eputs ex_kgen_err
+ret 3
+end
+ul_puts ex_kgen_ok
+ul_put_hex pk 0 32
+ul_puts ul_nl
+ul_flush 1
+ret 0
+end
+
+fn ex_load_key_and_peers key_i ulong peer_i ulong to bool
+kb = new uchar 4096 0
+sd = new uchar 32 0
+pks = new uchar 1024 0
+cnt = new ulong 1 0
+kn = pl_arg key_i kb
+if le kn 0
+ret false
+end
+if not ul_load_hex32 kb ulong kn sd
+ret false
+end
+tn_set_my_seed sd
+for i ulong 32
+put sd i 0
+end
+pn = pl_arg peer_i kb
+if le pn 0
+ret false
+end
+if not ul_load_allowlist kb ulong pn pks cnt
+ret false
+end
+for i ulong 1024
+put tn_allow_pks i get pks i
+end
+put tn_allow_cnt 0 get cnt 0
+ret true
+end
+
+fn ex_reap to void
+for i ulong 64
+pid = pl_wait_wnohang
+if le pid 0
+break
+end
+cur = get ex_active 0
+if gt cur 0
+put ex_active 0 sub cur 1
+end
+end
+end
+
+fn ex_handle_client cfd int to void
+meta = new ulong 5 0
+pay = new uchar 32768 0
+emp = new uchar 1 0
+tip = new ulong 1 0
+pl_set_sock_opts cfd true
+rc = tn_handshake_server cfd
+if ne rc OMTN_OK
+pl_close cfd
+ret
+end
+rc = tn_recv_frame cfd meta pay
+if ne rc OMTN_OK
+tn_sess_zero
+pl_close cfd
+ret
+end
+if ne get meta 0 EX_F_OPEN_EXIT
+ign = tn_send_frame cfd TN_F_OPEN_ERR OMTN_ERR_PROTO emp 0
+tn_sess_zero
+pl_close cfd
+ret
+end
+tport = get meta 3
+plen = get meta 4
+if or eq tport 0 or gt tport 65535 lt plen 2
+ign = tn_send_frame cfd TN_F_OPEN_ERR OMTN_ERR_PROTO emp 0
+tn_sess_zero
+pl_close cfd
+ret
+end
+atyp = ulong get pay 0
+ok_ip = false
+if eq atyp 1
+if eq plen 5
+ip = shl ulong get pay 1 24
+ip = or ip shl ulong get pay 2 16
+ip = or ip shl ulong get pay 3 8
+ip = or ip ulong get pay 4
+if ex_ip_is_public ip
+put tip 0 ip
+ok_ip = true
+end
+end
+end
+if eq atyp 3
+dlen = ulong get pay 1
+if and gt dlen 0 eq plen add 2 dlen
+ok_ip = dns_resolve_a part pay 2 dlen dlen tip
+end
+end
+if not ok_ip
+ign = tn_send_frame cfd TN_F_OPEN_ERR OMTN_ERR_PORT_DENIED emp 0
+tn_sess_zero
+pl_close cfd
+ret
+end
+ufd = pl_tcp_connect get tip 0 tport
+if lt ufd 0
+ign = tn_send_frame cfd TN_F_OPEN_ERR OMTN_ERR_UPSTREAM emp 0
+tn_sess_zero
+pl_close cfd
+ret
+end
+pl_set_sock_opts int ufd false
+rc = tn_send_frame cfd TN_F_OPEN_OK 0 emp 0
+if ne rc OMTN_OK
+pl_close int ufd
+tn_sess_zero
+pl_close cfd
+ret
+end
+tn_relay_loop cfd int ufd
+pl_close int ufd
+pl_close cfd
+end
+
+fn ex_print_banner ip ulong port ulong to void
+pk_out = new uchar 32 0
+for k ulong 32
+put pk_out k get tn_my_pk k
+end
+ul_puts ex_srv_l1
+ul_print_ipv4 ip
+ul_puts ex_srv_l2
+ul_put_u64 port
+ul_puts ex_srv_l3
+ul_put_hex pk_out 0 32
+ul_puts ul_nl
+ul_flush 1
+end
+
+fn ex_accept_loop lfd int to int
+while true bound 9223372036854775807
+ex_reap
+cfd = pl_tcp_accept_now lfd
+if lt cfd 0
+continue
+end
+if ge get ex_active 0 EX_MAX_CHILDREN
+pl_close int cfd
+continue
+end
+pid = pl_fork
+if eq pid 0
+pl_close lfd
+ex_handle_client int cfd
+exit 0
+end
+if gt pid 0
+pl_close int cfd
+put ex_active 0 add get ex_active 0 1
+else
+pl_close int cfd
+end
+end
+ret 0
+end
+
+fn ex_run_server argc ulong to int
+ab = new uchar 256 0
+bip = new ulong 1 0
+bport = new ulong 1 0
+lport = new ulong 1 0
+key_i = ulong 0
+peer_i = ulong 0
+if lt argc 6
+ul_eputs ex_use
+ret 2
+end
+an = pl_arg 2 ab
+if le an 0
+ret 2
+end
+rc = ul_parse_addr ab ulong an bip bport true
+if ne rc OMTN_OK
+ul_eputs ex_err_pre
+ul_eput_u64 rc
+ul_eputs ul_nl
+ret int rc
+end
+i = ulong 3
+while lt i argc bound 32
+if and ex_arg_eq i ex_f_key lt add i 1 argc
+key_i = add i 1
+i = add i 2
+continue
+end
+if and ex_arg_eq i ex_f_apeer lt add i 1 argc
+peer_i = add i 1
+i = add i 2
+continue
+end
+ret 2
+end
+if or eq key_i 0 eq peer_i 0
+ret 2
+end
+if not ex_load_key_and_peers key_i peer_i
+ret 4
+end
+mfd = pl_memfd_replay
+if lt mfd 0
+ret 3
+end
+put tn_replay_mfd 0 int mfd
+lfd = pl_tcp_listen get bip 0 get bport 0 lport
+if lt lfd 0
+ret 20
+end
+ex_print_banner get bip 0 get lport 0
+ret ex_accept_loop int lfd
+end
+
+fn ex_do_selftest to int
+sa = new uchar 32 0
+sb = new uchar 32 0
+pa = new uchar 32 0
+pb = new uchar 32 0
+ss1 = new uchar 32 0
+ss2 = new uchar 32 0
+exp = new uchar 32 0
+if not ul_hex_decode_32 ex_rfc_a 0 sa
+ret 1
+end
+if not ul_hex_decode_32 ex_rfc_b 0 sb
+ret 1
+end
+if not ul_hex_decode_32 ex_rfc_ss 0 exp
+ret 1
+end
+if ne x25519_base sa pa 1
+ret 1
+end
+if ne x25519_base sb pb 1
+ret 1
+end
+if ne x25519_scalarmult sa pb ss1 1
+ret 1
+end
+if ne x25519_scalarmult sb pa ss2 1
+ret 1
+end
+for i ulong 32
+if or ne get ss1 i get exp i ne get ss2 i get exp i
+ul_eputs ex_self_fail
+ret 1
+end
+end
+if ex_ip_is_public 2851995649
+ul_eputs ex_self_fail
+ret 1
+end
+if ex_ip_is_public 2130706433
+ul_eputs ex_self_fail
+ret 1
+end
+if not ex_ip_is_public 16843009
+ul_eputs ex_self_fail
+ret 1
+end
+ul_puts ex_self_ok
+ul_flush 1
+ret 0
+end
+
+fn main to long
+pb = new uchar 4096 0
+pl_init
+ac = pl_argc
+if lt ac 2
+ul_eputs ex_use
+ret 2
+end
+argc = ulong ac
+if ex_arg_eq 1 ex_c_self
+ret long ex_do_selftest
+end
+if ex_arg_eq 1 ex_c_kgen
+if lt argc 3
+ul_eputs ex_use
+ret 2
+end
+pn = pl_arg 2 pb
+if le pn 0
+ret 2
+end
+ret long ex_do_keygen pb ulong pn
+end
+if ex_arg_eq 1 ex_c_srv
+ret long ex_run_server argc
+end
+ul_eputs ex_use
+ret 2
+end

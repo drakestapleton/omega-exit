@@ -1,0 +1,423 @@
+#!/usr/bin/env bash
+# omega-exit — Pure Seeded Omega (OM-2) Sovereign VPN Replacement CLI
+# Zero Tailscale, zero Headscale, zero Go, zero C, zero accounts, zero root daemons.
+#
+# Config directory: ${OMEGA_EXIT_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omega-exit}
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+BIN_DIR="${OMEGA_EXIT_BIN_DIR:-${REPO_ROOT}/bin}"
+CONFIG_DIR="${OMEGA_EXIT_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omega-exit}"
+KEYS_DIR="${CONFIG_DIR}/keys"
+KEY_FILE="${KEYS_DIR}/client.key"
+PUB_FILE="${KEYS_DIR}/client.pub"
+NODES_FILE="${CONFIG_DIR}/nodes.tsv"
+ACTIVE_FILE="${CONFIG_DIR}/active_node"
+PID_FILE="${CONFIG_DIR}/client.pid"
+AUTO_PY="${SCRIPT_DIR}/omega-auto-select.py"
+PORT="${OMEGA_EXIT_BIND_PORT:-1080}"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+UID_NUM="$(id -u)"
+
+PLIST="${HOME}/Library/LaunchAgents/com.omega.exit.plist"
+AUTO_PLIST="${HOME}/Library/LaunchAgents/com.omega.exit.auto.plist"
+
+detect_client_bin() {
+  case "${OS}:${ARCH}" in
+    Darwin:arm64)  printf '%s/omega-exit-client-macos' "${BIN_DIR}" ;;
+    Linux:x86_64)  printf '%s/omega-exit-client-x86linux' "${BIN_DIR}" ;;
+    Linux:aarch64|Linux:arm64) printf '%s/omega-exit-client-a64linux' "${BIN_DIR}" ;;
+    *)
+      echo "Unsupported platform ${OS}/${ARCH} (supported: macOS arm64, Linux x86_64/aarch64, Windows WSL 2)." >&2
+      exit 1
+      ;;
+  esac
+}
+
+ensure_dirs() {
+  mkdir -p "${CONFIG_DIR}" "${KEYS_DIR}"
+  chmod 700 "${CONFIG_DIR}" "${KEYS_DIR}"
+  if [ ! -f "${NODES_FILE}" ]; then
+    printf 'id\tlabel\tip\tpub\tport\n' > "${NODES_FILE}"
+    chmod 600 "${NODES_FILE}"
+  fi
+}
+
+cmd_init() {
+  ensure_dirs
+  local BIN
+  BIN="$(detect_client_bin)"
+  if [ ! -x "${BIN}" ]; then
+    echo "Client binary not found at ${BIN}. Run scripts/build.sh first." >&2
+    exit 1
+  fi
+  if [ -f "${KEY_FILE}" ] && [ -f "${PUB_FILE}" ]; then
+    echo "Existing client identity found in ${KEYS_DIR}."
+    echo "Client public key (add this to /etc/omega-exit/peers.pub on your exit server):"
+    cat "${PUB_FILE}"
+    return 0
+  fi
+
+  umask 077
+  if [ "${OS}" = "Darwin" ]; then
+    local OUT SEED PUB
+    OUT="$(OMEGA_EXIT_KEYGEN=1 "${BIN}")"
+    SEED="$(printf '%s\n' "${OUT}" | awk -F= '/^SEED=/{print $2}')"
+    PUB="$(printf '%s\n' "${OUT}" | awk -F= '/^PUB=/{print $2}')"
+    if [ "${#SEED}" -ne 64 ] || [ "${#PUB}" -ne 64 ]; then
+      echo "Pure-Omega keygen failed." >&2
+      exit 1
+    fi
+    printf '%s\n' "${SEED}" > "${KEY_FILE}"
+    chmod 600 "${KEY_FILE}"
+    printf '%s\n' "${PUB}" > "${PUB_FILE}"
+    chmod 644 "${PUB_FILE}"
+  else
+    "${BIN}" keygen "${KEYS_DIR}/client" >/dev/null
+    chmod 600 "${KEY_FILE}"
+    chmod 644 "${PUB_FILE}"
+  fi
+
+  echo "Initialized omega-exit config in ${CONFIG_DIR}"
+  echo "Client public key (paste this into your server's peers.pub):"
+  cat "${PUB_FILE}"
+}
+
+cmd_add_node() {
+  ensure_dirs
+  if [ "$#" -lt 4 ]; then
+    echo "Usage: omega-exit add-node <id> <label> <ip> <server_pub_hex> [port]" >&2
+    exit 1
+  fi
+  local ID="$1" LABEL="$2" IP="$3" PUB="$4" NPORT="${5:-19430}"
+  if [ "${#PUB}" -ne 64 ]; then
+    echo "Error: server_pub_hex must be 64 hex characters (32-byte Ed25519 public key)." >&2
+    exit 1
+  fi
+  local TMP
+  TMP="$(mktemp)"
+  awk -F'\t' -v id="${ID}" 'NR==1 || $1 != id' "${NODES_FILE}" > "${TMP}"
+  printf '%s\t%s\t%s\t%s\t%s\n' "${ID}" "${LABEL}" "${IP}" "${PUB}" "${NPORT}" >> "${TMP}"
+  chmod 600 "${TMP}"
+  mv -f "${TMP}" "${NODES_FILE}"
+  echo "Saved exit node '${ID}' (${LABEL}) -> ${IP}:${NPORT}"
+}
+
+stop_proxy() {
+  if [ "${OS}" = "Darwin" ]; then
+    launchctl bootout "gui/${UID_NUM}" "${PLIST}" 2>/dev/null || true
+    rm -f "${PLIST}"
+    pkill -x "omega-exit-client-macos" 2>/dev/null || true
+  else
+    if [ -f "${PID_FILE}" ]; then
+      local PID
+      PID="$(cat "${PID_FILE}" 2>/dev/null || true)"
+      if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
+        kill "${PID}" 2>/dev/null || true
+      fi
+      rm -f "${PID_FILE}"
+    fi
+  fi
+}
+
+stop_auto() {
+  if [ "${OS}" = "Darwin" ]; then
+    launchctl bootout "gui/${UID_NUM}" "${AUTO_PLIST}" 2>/dev/null || true
+    rm -f "${AUTO_PLIST}"
+  fi
+}
+
+start_auto_macos() {
+  stop_auto
+  mkdir -p "${HOME}/Library/LaunchAgents"
+  cat >"${AUTO_PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.omega.exit.auto</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>${AUTO_PY}</string>
+    <string>switch</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OMEGA_EXIT_CONFIG_DIR</key>
+    <string>${CONFIG_DIR}</string>
+    <key>OMEGA_EXIT_BIN_DIR</key>
+    <string>${BIN_DIR}</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/omega-exit-auto.stdout</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/omega-exit-auto.stderr</string>
+</dict>
+</plist>
+EOF
+  chmod 600 "${AUTO_PLIST}"
+  launchctl bootstrap "gui/${UID_NUM}" "${AUTO_PLIST}"
+}
+
+show_geo() {
+  curl -fsSL --max-time 8 --socks5-hostname "127.0.0.1:${PORT}" https://ipinfo.io/json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for k, l in [("city","City:   "),("region","Region: "),("country","Country:"),("org","Org:    ")]:
+    print(f"{l} {d.get(k, chr(63))}")
+'
+}
+
+cmd_on() {
+  ensure_dirs
+  local NODE="${1:-}" FLAG="${2:-}"
+  if [ -z "${NODE}" ]; then
+    echo "Usage: omega-exit on <node_id>" >&2
+    awk -F'\t' 'NR>1 {printf "  %-8s %s\n", $1, $2}' "${NODES_FILE}" >&2
+    exit 1
+  fi
+  if [ ! -f "${KEY_FILE}" ]; then
+    echo "Client key not found at ${KEY_FILE}. Run: omega-exit init" >&2
+    exit 1
+  fi
+  if [ "${FLAG}" != "--from-auto" ]; then
+    stop_auto
+  fi
+
+  local LINE
+  LINE="$(awk -F'\t' -v n="${NODE}" 'NR>1 && $1 == n {print; exit}' "${NODES_FILE}")"
+  if [ -z "${LINE}" ]; then
+    echo "Unknown node '${NODE}'. Available nodes:" >&2
+    awk -F'\t' 'NR>1 {printf "  %-8s %s\n", $1, $2}' "${NODES_FILE}" >&2
+    exit 1
+  fi
+
+  local LABEL SRV_IP SRV_PUB SRV_PORT BIN
+  LABEL="$(printf '%s' "${LINE}" | cut -f2)"
+  SRV_IP="$(printf '%s' "${LINE}" | cut -f3)"
+  SRV_PUB="$(printf '%s' "${LINE}" | cut -f4)"
+  SRV_PORT="$(printf '%s' "${LINE}" | cut -f5)"
+  [ -n "${SRV_PORT}" ] || SRV_PORT="19430"
+  BIN="$(detect_client_bin)"
+
+  stop_proxy
+  if [ "${OS}" = "Darwin" ]; then
+    mkdir -p "${HOME}/Library/LaunchAgents"
+    cat >"${PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.omega.exit</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${BIN}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OMEGA_EXIT_INETD</key>
+    <string>1</string>
+    <key>OMEGA_EXIT_SRV_IP</key>
+    <string>${SRV_IP}</string>
+    <key>OMEGA_EXIT_SRV_PORT</key>
+    <string>${SRV_PORT}</string>
+    <key>OMEGA_EXIT_KEY</key>
+    <string>${KEY_FILE}</string>
+    <key>OMEGA_EXIT_PEER</key>
+    <string>${SRV_PUB}</string>
+  </dict>
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockNodeName</key>
+      <string>127.0.0.1</string>
+      <key>SockServiceName</key>
+      <string>${PORT}</string>
+      <key>SockType</key>
+      <string>stream</string>
+    </dict>
+  </dict>
+  <key>inetdCompatibility</key>
+  <dict>
+    <key>Wait</key>
+    <false/>
+  </dict>
+</dict>
+</plist>
+EOF
+    chmod 600 "${PLIST}"
+    launchctl bootstrap "gui/${UID_NUM}" "${PLIST}"
+  else
+    nohup "${BIN}" connect "127.0.0.1:${PORT}" \
+      --server "${SRV_IP}:${SRV_PORT}" \
+      --key "${KEY_FILE}" \
+      --peer "${SRV_PUB}" \
+      >/tmp/omega-exit-client.log 2>&1 </dev/null &
+    printf '%s\n' "$!" > "${PID_FILE}"
+  fi
+
+  printf '%s\n' "${NODE}" > "${ACTIVE_FILE}"
+  chmod 600 "${ACTIVE_FILE}"
+  echo "omega-exit '${NODE}' (${LABEL}) ENABLED on 127.0.0.1:${PORT}."
+  if [ "${FLAG}" != "--from-auto" ]; then
+    show_geo || true
+  fi
+}
+
+cmd_system_on() {
+  if [ "${OS}" != "Darwin" ]; then
+    echo "On Linux/WSL 2, export proxy env vars or configure your browser/DE SOCKS5 proxy to 127.0.0.1:${PORT}:"
+    echo "  export ALL_PROXY=socks5h://127.0.0.1:${PORT}"
+    return 0
+  fi
+  local SVC="${1:-Wi-Fi}"
+  networksetup -setsocksfirewallproxy "${SVC}" 127.0.0.1 "${PORT}"
+  networksetup -setproxybypassdomains "${SVC}" 127.0.0.1 localhost "*.local" 192.168.1.0/24 10.0.0.0/8 169.254/16
+  networksetup -setsocksfirewallproxystate "${SVC}" on
+  echo "macOS system SOCKS5 proxy ENABLED on '${SVC}' -> 127.0.0.1:${PORT} (local LAN bypassed)."
+}
+
+cmd_system_off() {
+  if [ "${OS}" != "Darwin" ]; then
+    echo "Unset proxy env vars: unset ALL_PROXY HTTP_PROXY HTTPS_PROXY"
+    return 0
+  fi
+  local SVC="${1:-Wi-Fi}"
+  networksetup -setsocksfirewallproxystate "${SVC}" off
+  echo "macOS system SOCKS5 proxy DISABLED on '${SVC}'."
+}
+
+cmd_chrome() {
+  ensure_dirs
+  mkdir -p "${CONFIG_DIR}/chrome-profile"
+  chmod 700 "${CONFIG_DIR}/chrome-profile"
+  if [ "${OS}" = "Darwin" ]; then
+    open -na "Google Chrome" --args \
+      --user-data-dir="${CONFIG_DIR}/chrome-profile" \
+      --proxy-server="socks5://127.0.0.1:${PORT}" \
+      --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1" \
+      --disable-quic \
+      "https://ipinfo.io/json"
+  else
+    local CHROME
+    CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+    if [ -z "${CHROME}" ]; then
+      echo "No Chrome/Chromium binary found in PATH." >&2
+      exit 1
+    fi
+    nohup "${CHROME}" \
+      --user-data-dir="${CONFIG_DIR}/chrome-profile" \
+      --proxy-server="socks5://127.0.0.1:${PORT}" \
+      --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1" \
+      --disable-quic \
+      "https://ipinfo.io/json" >/dev/null 2>&1 &
+  fi
+  echo "Launched isolated Chrome routed strictly through 127.0.0.1:${PORT}."
+}
+
+cmd_speedtest() {
+  echo "Running 25 MB download speed test through omega-exit SOCKS5 (127.0.0.1:${PORT})..."
+  curl -fsSL --socks5-hostname "127.0.0.1:${PORT}" -o /dev/null \
+    -w "Downloaded: %{size_download} bytes in %{time_total}s -> %{speed_download} B/s\n" \
+    "https://speed.cloudflare.com/__down?bytes=25000000" | awk '
+      {print}
+      /->/ {printf "Throughput: %.1f Mbps\n", ($7 * 8) / 1000000}
+    '
+}
+
+cmd_status() {
+  if [ "${OS}" = "Darwin" ]; then
+    if launchctl print "gui/${UID_NUM}/com.omega.exit" >/dev/null 2>&1; then
+      local CUR
+      CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo unknown)"
+      echo "Pure-Omega Proxy:       ACTIVE (127.0.0.1:${PORT}, node=${CUR}, launchd socket-activated)"
+    else
+      echo "Pure-Omega Proxy:       STOPPED"
+    fi
+    if launchctl print "gui/${UID_NUM}/com.omega.exit.auto" >/dev/null 2>&1; then
+      echo "Global Auto-Router:     ENABLED (every 60s, 15ms hysteresis + failover)"
+    else
+      echo "Global Auto-Router:     DISABLED (pinned mode)"
+    fi
+    echo "macOS Wi-Fi SOCKS5:     $(networksetup -getsocksfirewallproxy "Wi-Fi" 2>/dev/null | awk '/^Enabled:/{print $2}')"
+  else
+    if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
+      local CUR
+      CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo unknown)"
+      echo "Pure-Omega Proxy:       ACTIVE (127.0.0.1:${PORT}, node=${CUR}, pid=$(cat "${PID_FILE}"))"
+    else
+      echo "Pure-Omega Proxy:       STOPPED"
+    fi
+  fi
+  if [ -f "${NODES_FILE}" ] && [ "$(wc -l < "${NODES_FILE}")" -gt 1 ]; then
+    echo ""
+    OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" probe
+  fi
+}
+
+CMD="${1:-help}"
+shift || true
+
+case "${CMD}" in
+  init)       cmd_init "$@" ;;
+  add-node)   cmd_add_node "$@" ;;
+  on|use)     cmd_on "$@" ;;
+  auto|auto-on)
+    if [ "${OS}" = "Darwin" ]; then
+      start_auto_macos
+      OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" force-print
+      echo "Auto-router ENABLED (probes all configured nodes every 60s, 15ms hysteresis + failover)."
+      show_geo || true
+    else
+      OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" switch
+      echo "Selected fastest healthy node. Add a cron/systemd timer running '${AUTO_PY} switch' every 60s for continuous failover."
+    fi
+    ;;
+  auto-off)
+    stop_auto
+    echo "Auto-router DISABLED (current exit node remains active)."
+    ;;
+  system-on)  cmd_system_on "$@" ;;
+  system-off) cmd_system_off "$@" ;;
+  probe)      OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" probe ;;
+  chrome)     cmd_chrome ;;
+  speedtest)  cmd_speedtest ;;
+  status)     cmd_status ;;
+  off)
+    stop_auto
+    stop_proxy
+    rm -f "${ACTIVE_FILE}"
+    if [ "${OS}" = "Darwin" ]; then
+      networksetup -setsocksfirewallproxystate "Wi-Fi" off 2>/dev/null || true
+    fi
+    echo "omega-exit proxy, auto-router, and system proxy DISABLED."
+    ;;
+  *)
+    cat <<'EOF'
+omega-exit — Pure Seeded Omega (OM-2) Sovereign VPN Replacement
+
+  omega-exit init                                      Generate your local Ed25519 keypair
+  omega-exit add-node <id> <label> <ip> <pub> [port]   Register a self-hosted exit server
+  omega-exit on <id>                                   Start encrypted SOCKS5 tunnel on 127.0.0.1:1080
+  omega-exit auto                                      Auto-pick fastest healthy exit node every 60s
+  omega-exit auto-off                                  Keep current node, disable auto-switching
+  omega-exit system-on [Wi-Fi]                         Route macOS apps & browsers system-wide
+  omega-exit system-off [Wi-Fi]                        Turn off macOS system-wide SOCKS5 proxy
+  omega-exit chrome                                    Open isolated Chrome routed strictly through tunnel
+  omega-exit status                                    Show tunnel state, system proxy, and node RTTs
+  omega-exit probe                                     Measure live RTT across all configured exit nodes
+  omega-exit speedtest                                 Run 25 MB Cloudflare speed test over tunnel
+  omega-exit off                                       Stop tunnel, auto-router, and system proxy
+EOF
+    ;;
+esac

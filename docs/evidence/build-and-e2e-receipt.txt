@@ -1,0 +1,39 @@
+=== omega-exit Linux AArch64 Verification & E2E Negative-Control Receipt ===
+Date (UTC): 2026-12-07T19:48:09Z
+Host:       Linux 7.0.0-1019-nvidia aarch64
+
+--- 1. Binary SHA-256 & Static ELF Check ---
+7ea29c6d4221ae568963d2e2503f3c79c93d74bc4a98998215009fdf6ef03473  omega-exit-server-a64linux
+12145dfc4875a654eec9474e38e83b6d90ecdf14d3cb73661d141a252a0f9ab2  omega-exit-client-a64linux
+ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, no section header
+ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, no section header
+
+--- 2. Built-in RFC 7748 X25519 + SSRF Self-Tests ---
+OMEGA-EXIT SELFTEST PASS x25519=rfc7748 ed25519=rfc8032 aead=rfc8439 ssrf_guard=strict
+OMEGA-EXIT-CLIENT SELFTEST PASS x25519=rfc7748 ed25519=rfc8032 aead=rfc8439
+
+--- 3. Negative Control A: Wildcard 0.0.0.0 Bind Refusal ---
+OMEGA-EXIT KEYGEN OK pub=<64-hex-ephemeral>
+OMEGA-EXIT KEYGEN OK pub=<64-hex-ephemeral>
+OMEGA-EXIT KEYGEN OK pub=<64-hex-ephemeral>
+wildcard_bind_exit_code=12 (expected 12 = OMTN_ERR_WILDCARD_BIND)
+omega-exit: FAIL code=12
+NEG_CONTROL_WILDCARD_BIND_PASS
+
+--- 4. Live Encrypted E2E Tunnel (Mutual Ed25519 + Ephemeral X25519 + ChaCha20-Poly1305) ---
+Server started cleanly on 127.0.0.1:19491 (RSS=220 KiB)
+Client started cleanly on 127.0.0.1:19492 (RSS=204 KiB)
+E2E_SOCKS5_IP_HTTPS_HTTP_CODE=200
+E2E_SOCKS5_DOMAIN_DNS_HTTPS_HTTP_CODE=200
+POS_CONTROL_E2E_ENCRYPTED_TUNNEL_PASS
+
+--- 5. Negative Control B: Strict SSRF Guard (Loopback & Cloud Metadata Refused) ---
+ssrf_loopback_curl_rc=97 (non-zero expected)
+ssrf_metadata_curl_rc=97 (non-zero expected)
+NEG_CONTROL_SSRF_GUARD_PASS
+
+--- 6. Negative Control C: Unauthorized Ed25519 Peer Refusal ---
+unauthorized_peer_curl_rc=97 (non-zero expected)
+NEG_CONTROL_UNAUTHORIZED_PEER_REFUSED_PASS
+
+SPARK_AARCH64_E2E_AND_NEGATIVE_CONTROLS_PASS
