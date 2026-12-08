@@ -34,7 +34,7 @@ global pl_opt uchar 4
 global pl_wst uchar 4
 global pl_pbuf uchar 4096
 global pl_io uchar 32816
-global pl_pfd uchar 64
+global pl_pfd uchar 8192
 
 fn pl_p64 o ulong v ulong to void
 for i ulong 8
@@ -258,7 +258,7 @@ pl_close int fd
 ret br
 end
 pl_p64 ulong 0 ulong fd
-pl_p64 ulong 8 ulong 64
+pl_p64 ulong 8 ulong 4096
 lr = libcall get pl_fn 2 pl_rg 0 128
 if ne lr 0
 pl_close int fd
@@ -316,10 +316,10 @@ ret libcall get pl_fn 5 pl_rg 0 128
 end
 
 fn pl_pollfds pfds edit uchar * n ulong timeout_ns long to long
-if gt n 64
-n = ulong 64
+if gt n 8192
+n = ulong 8192
 end
-for i ulong n bound 64
+for i ulong n bound 8192
 put pl_pfd i get pfds i
 end
 nfds = div n 8
@@ -327,11 +327,11 @@ tms = div timeout_ns 1000000
 if and gt timeout_ns 0 eq tms 0
 tms = long 1
 end
-pl_p64 ulong 0 ulong libptr pl_pfd 0 64
+pl_p64 ulong 0 ulong libptr pl_pfd 0 8192
 pl_p64 ulong 8 nfds
 pl_p64 ulong 16 ulong tms
 r = libcall get pl_fn 7 pl_rg 0 128
-for i ulong n bound 64
+for i ulong n bound 8192
 put pfds i get pl_pfd i
 end
 ret r

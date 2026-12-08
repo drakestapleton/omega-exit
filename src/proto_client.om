@@ -454,6 +454,13 @@ p3 = shl and aux 4294967295 32
 ret or p0 p3
 end
 
+fn tn_pack_ih_sid ftype ulong sid ulong aux ulong to ulong
+p0 = and ftype 255
+p2 = shl and sid 65535 16
+p3 = shl and aux 4294967295 32
+ret or or p0 p2 p3
+end
+
 fn tn_apply_tamper wbuf edit uchar 32816 ct_len ulong to void
 tm = get tn_tamper_mode 0
 if eq tm 1
@@ -501,6 +508,26 @@ end
 ct_len = add add TN_INNER_HDR plen 16
 tn_write_hdr wbuf TN_MT_ENC and seq 4294967295 ct_len
 ul_put_u64le wbuf 16 tn_pack_ih ftype aux
+for i ulong plen bound 32768
+put wbuf add 24 i get pay i
+end
+ret tn_seal_and_send fd seq wbuf ct_len
+end
+
+fn tn_send_frame_sid fd int fs ulong aux ulong pay view uchar * plen ulong to ulong
+wbuf = new uchar 32816 0
+if gt plen TN_MAX_CHUNK
+ret OMTN_ERR_PROTO
+end
+seq = get tn_tx_seq 0
+if ge seq 4294967295
+ret OMTN_ERR_REPLAY
+end
+ct_len = add add TN_INNER_HDR plen 16
+tn_write_hdr wbuf TN_MT_ENC and seq 4294967295 ct_len
+ftype = and fs 255
+sid = and shr fs 16 65535
+ul_put_u64le wbuf 16 tn_pack_ih_sid ftype sid aux
 for i ulong plen bound 32768
 put wbuf add 24 i get pay i
 end
@@ -627,7 +654,7 @@ buf = new uchar 32768 0
 meta = new ulong 5 0
 app_eof = false
 tun_eof = false
-while or not app_eof not tun_eof bound 1000000000
+while or not app_eof not tun_eof bound 9223372036854775807
 if tun_eof
 tn_set_pfd pfds 0 -1 0
 else
