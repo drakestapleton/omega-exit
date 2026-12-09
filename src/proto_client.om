@@ -21,8 +21,8 @@ const TN_WIRE_CAP ulong 32816
 const TN_REPLAY_CAP ulong 64
 const TN_HS_TIMEOUT_MS long 10000
 const TN_IO_TIMEOUT_MS long 30000
-const TN_POLL_IDLE_NS long 30000000000
-const TN_POLL_HALF_NS long 5000000000
+const TN_POLL_IDLE_NS long 300000000000
+const TN_POLL_HALF_NS long 10000000000
 
 const TN_F_OPEN ulong 1
 const TN_F_OPEN_OK ulong 2
