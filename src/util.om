@@ -305,6 +305,60 @@ end
 ret 0
 end
 
+fn ul_ip_is_bindable_server ipv4 ulong to bool
+if eq ipv4 0
+ret false
+end
+if eq ipv4 4294967295
+ret false
+end
+if eq ipv4 OMTN_IPV4_LOOPBACK
+ret true
+end
+o0 = and shr ipv4 24 255
+o1 = and shr ipv4 16 255
+o3 = and ipv4 255
+if or eq o0 0 ge o0 224
+ret false
+end
+if and eq o0 169 eq o1 254
+ret false
+end
+if or eq o3 0 eq o3 255
+ret false
+end
+ret true
+end
+
+fn ul_parse_server_addr s view uchar * n ulong out_ip edit ulong 1 out_port edit ulong 1 allow_port0 bool to ulong
+oct = new ulong 4 0
+pv = new ulong 1 0
+colon = ul_parse_ipv4_prefix s n oct
+if eq colon 0
+ret OMTN_ERR_ARGS
+end
+if not ul_parse_u64 s add colon 1 sub sub n colon 1 pv
+ret OMTN_ERR_ARGS
+end
+port = get pv 0
+if gt port 65535
+ret OMTN_ERR_ARGS
+end
+if and not allow_port0 eq port 0
+ret OMTN_ERR_ARGS
+end
+ip = shl get oct 0 24
+ip = or ip shl get oct 1 16
+ip = or ip shl get oct 2 8
+ip = or ip get oct 3
+put out_ip 0 ip
+put out_port 0 port
+if not ul_ip_is_bindable_server ip
+ret OMTN_ERR_WILDCARD_BIND
+end
+ret OMTN_OK
+end
+
 fn ul_parse_addr s view uchar * n ulong out_ip edit ulong 1 out_port edit ulong 1 allow_port0 bool to ulong
 oct = new ulong 4 0
 pv = new ulong 1 0

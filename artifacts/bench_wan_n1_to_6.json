@@ -1,0 +1,182 @@
+{
+  "scope": "LIVE_CLOUD_WAN_DIGITALOCEAN_N1_TO_6",
+  "provider": "DigitalOcean",
+  "protocol": "OMTN01 (Ed25519 + X25519 + ChaCha20-Poly1305) over public Internet",
+  "payload_url": "https://speed.cloudflare.com/__down?bytes=2000000",
+  "per_vm_probes": [
+    {
+      "region": "nyc3",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 38.71,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 431.06
+    },
+    {
+      "region": "tor1",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 48.15,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 495.26
+    },
+    {
+      "region": "nyc3",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 39.12,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 382.93
+    },
+    {
+      "region": "tor1",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 31.78,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 409.71
+    },
+    {
+      "region": "lon1",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 106.01,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 947.36
+    },
+    {
+      "region": "fra1",
+      "size": "s-1vcpu-1gb",
+      "tcp_rtt_ms": 120.28,
+      "probe_rc": 0,
+      "probe_http": "200",
+      "probe_bytes": 85269,
+      "probe_ms": 1078.89
+    }
+  ],
+  "scaling": [
+    {
+      "n": 1,
+      "regions": [
+        "nyc3"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 6042,
+      "bps": 3971830,
+      "mbps": 31.77,
+      "p50_ms": 5863.56,
+      "p99_ms": 6038.85,
+      "pool_rss_kib": 96,
+      "pool_fd_delta": 0
+    },
+    {
+      "n": 2,
+      "regions": [
+        "nyc3",
+        "tor1"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 3000,
+      "bps": 7999593,
+      "mbps": 64.0,
+      "p50_ms": 2836.52,
+      "p99_ms": 2996.37,
+      "pool_rss_kib": 96,
+      "pool_fd_delta": 0
+    },
+    {
+      "n": 3,
+      "regions": [
+        "nyc3",
+        "tor1",
+        "nyc3"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 2431,
+      "bps": 9870872,
+      "mbps": 78.97,
+      "p50_ms": 2003.82,
+      "p99_ms": 2428.69,
+      "pool_rss_kib": 100,
+      "pool_fd_delta": 0
+    },
+    {
+      "n": 4,
+      "regions": [
+        "nyc3",
+        "tor1",
+        "nyc3",
+        "tor1"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 1641,
+      "bps": 14621318,
+      "mbps": 116.97,
+      "p50_ms": 1475.24,
+      "p99_ms": 1638.87,
+      "pool_rss_kib": 96,
+      "pool_fd_delta": 0
+    },
+    {
+      "n": 5,
+      "regions": [
+        "nyc3",
+        "tor1",
+        "nyc3",
+        "tor1",
+        "lon1"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 2167,
+      "bps": 11070521,
+      "mbps": 88.56,
+      "p50_ms": 1122.68,
+      "p99_ms": 2166.72,
+      "pool_rss_kib": 100,
+      "pool_fd_delta": 0
+    },
+    {
+      "n": 6,
+      "regions": [
+        "nyc3",
+        "tor1",
+        "nyc3",
+        "tor1",
+        "lon1",
+        "fra1"
+      ],
+      "streams": 12,
+      "ok_streams": 12,
+      "total_bytes": 24000000,
+      "elapsed_ms": 1743,
+      "bps": 13767083,
+      "mbps": 110.14,
+      "p50_ms": 1286.05,
+      "p99_ms": 1738.21,
+      "pool_rss_kib": 100,
+      "pool_fd_delta": 0
+    }
+  ],
+  "remote_kill_failover": {
+    "killed_region": "nyc3",
+    "pre_kill_http": "200",
+    "post_kill_http200_ok": 6,
+    "post_kill_total": 6,
+    "cloud_metadata_ssrf_neg_rc": 97
+  }
+}

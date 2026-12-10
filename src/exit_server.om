@@ -849,7 +849,7 @@ an = pl_arg 2 ab
 if le an 0
 ret 2
 end
-rc = ul_parse_addr ab ulong an bip bport true
+rc = ul_parse_server_addr ab ulong an bip bport true
 if ne rc OMTN_OK
 ul_eputs ex_err_pre
 ul_eput_u64 rc
