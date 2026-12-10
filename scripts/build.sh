@@ -120,6 +120,15 @@ if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-linux" ]; then
     "$ROOT/src/exit_client_linux.om"
 fi
 
+if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-linux" ] || [ "$TARGET" = "pool-linux" ]; then
+  echo "Building omega-exit-pool (x86linux + a64linux)..."
+  build_linux_pair omega-exit-pool \
+    "$ROOT/src/plat_linux.om" \
+    "$ROOT/src/util.om" \
+    "$ROOT/src/exit_pool_core.om" \
+    "$ROOT/src/exit_pool_linux.om"
+fi
+
 if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-macos" ]; then
   echo "Building omega-exit-client-macos (a64macos Mach-O)..."
   build_macos_bin omega-exit-client-macos "${CRYPTO[@]}" \
@@ -144,6 +153,8 @@ fi
     omega-exit-server-a64linux \
     omega-exit-client-x86linux \
     omega-exit-client-a64linux \
+    omega-exit-pool-x86linux \
+    omega-exit-pool-a64linux \
     omega-exit-client-macos \
     omega-exit-pool-macos > SHA256SUMS.txt
 )

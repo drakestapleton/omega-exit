@@ -1,0 +1,136 @@
+{
+  "scope": "LOCAL_MULTI_WORKER_N1_TO_6_A64LINUX",
+  "remote_cloud_vms": "NOT_RUN",
+  "scaling": [
+    {
+      "n": 1,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 632,
+      "bps": 9951885,
+      "mbps": 79.62,
+      "p50_us": 301594,
+      "p99_us": 342699,
+      "rss_kib": 96,
+      "fd_delta": 0,
+      "worker_hits": [
+        26
+      ]
+    },
+    {
+      "n": 2,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 316,
+      "bps": 19856380,
+      "mbps": 158.85,
+      "p50_us": 150635,
+      "p99_us": 168819,
+      "rss_kib": 100,
+      "fd_delta": 0,
+      "worker_hits": [
+        13,
+        13
+      ]
+    },
+    {
+      "n": 3,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 213,
+      "bps": 29526493,
+      "mbps": 236.21,
+      "p50_us": 101859,
+      "p99_us": 114891,
+      "rss_kib": 100,
+      "fd_delta": 0,
+      "worker_hits": [
+        9,
+        9,
+        8
+      ]
+    },
+    {
+      "n": 4,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 162,
+      "bps": 38762152,
+      "mbps": 310.1,
+      "p50_us": 78394,
+      "p99_us": 85381,
+      "rss_kib": 100,
+      "fd_delta": 0,
+      "worker_hits": [
+        7,
+        7,
+        6,
+        6
+      ]
+    },
+    {
+      "n": 5,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 160,
+      "bps": 39312183,
+      "mbps": 314.5,
+      "p50_us": 54149,
+      "p99_us": 81151,
+      "rss_kib": 96,
+      "fd_delta": 0,
+      "worker_hits": [
+        6,
+        5,
+        6,
+        5,
+        4
+      ]
+    },
+    {
+      "n": 6,
+      "mode": "paced_40mbps_per_worker",
+      "streams": 24,
+      "bytes": 6291456,
+      "elapsed_ms": 108,
+      "bps": 58189648,
+      "mbps": 465.52,
+      "p50_us": 52127,
+      "p99_us": 53697,
+      "rss_kib": 96,
+      "fd_delta": 0,
+      "worker_hits": [
+        5,
+        5,
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  ],
+  "raw_n6_and_failover": {
+    "raw_n6_bps": 801277263,
+    "raw_n6_mbps": 6410.22,
+    "raw_rpc4k_p99_us": 590,
+    "raw_rss_kib": 100,
+    "raw_fd_delta": 0,
+    "peer_kill_failover_ok": 12,
+    "peer_kill_failover_total": 12
+  },
+  "encrypted_omtn01_pool": {
+    "omtn01_pre_kill_rc": 0,
+    "omtn01_pre_kill_http": "200",
+    "omtn01_post_kill_rc1": 0,
+    "omtn01_post_kill_http1": "200",
+    "omtn01_post_kill_rc2": 0,
+    "omtn01_post_kill_http2": "200",
+    "omtn01_ssrf_neg_rc": 97,
+    "omtn01_pool_rss_kib": 96
+  }
+}

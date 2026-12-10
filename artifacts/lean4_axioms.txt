@@ -1,0 +1,11 @@
+'ExitPoolCoreLifted.omir_identity_bound' does not depend on any axioms
+'ExitPoolCoreLifted.pc_cost_exact' depends on axioms: [propext]
+'ExitPoolCoreLifted.pc_admit_exact_boundary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_inc_active_safe_and_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_dec_active_saturating_no_underflow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_mark_down_exact_backoff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_record_sample_ewma_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_pick_empty_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.pc_pick_telemetry_and_failover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ExitPoolCoreLifted.neg_control_broken_admit_refuted' does not depend on any axioms
+'ExitPoolCoreLifted.neg_control_broken_dec_underflows' does not depend on any axioms
