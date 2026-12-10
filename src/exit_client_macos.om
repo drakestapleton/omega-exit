@@ -787,6 +787,7 @@ end
 end
 ret true
 end
+for burst ulong 4
 rn = pl_sock_recv_nb cfd io 0 TN_MAX_CHUNK
 if gt rn 0
 src = tn_send_frame_sid tfd cl_fs EX_F_MUX_DATA cl_get 0 slot 0 io ulong rn
@@ -805,10 +806,13 @@ if eq cl_get 6 slot 0
 cl_close_slot slot
 end
 end
+break
 else
 if and ne rn -11 ne rn -4
 ign = tn_send_frame_sid tfd cl_fs EX_F_MUX_CLOSE cl_get 0 slot 0 emp 0
 cl_close_slot slot
+end
+break
 end
 end
 end
@@ -903,6 +907,9 @@ fn cl_accept_clients lfd int to void
 while true bound 4096
 cfd = pl_tcp_accept_nb lfd
 if lt cfd 0
+if and ne cfd -11 ne cfd -4
+pl_sleep_ms 10
+end
 break
 end
 pl_set_sock_opts int cfd false

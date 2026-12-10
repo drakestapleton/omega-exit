@@ -33,11 +33,13 @@ end
 
 note RFC 8439 2.1 / 2.2: QUARTERROUND(a, b, c, d) on the state x; the four indices are the bytes
 note of q, a in bits 0..7 up to d in bits 24..31 (one parameter keeps the inlined body in 16 registers)
-fn chacha20_qr x edit uint 16 q ulong to void inline
-a = get x and q 15
-b = get x and shr q 8 15
-c = get x and shr q 16 15
-d = get x and shr q 24 15
+note 20 rounds (10 column+diagonal double-rounds) with literal indices 0..15 (zero bounds checks)
+fn chacha20_rounds x edit uint 16 to void
+for r ulong 10
+a = get x 0
+b = get x 4
+c = get x 8
+d = get x 12
 a = add a b
 d = rotl xor d a 16
 c = add c d
@@ -46,24 +48,125 @@ a = add a b
 d = rotl xor d a 8
 c = add c d
 b = rotl xor b c 7
-put x and q 15 a
-put x and shr q 8 15 b
-put x and shr q 16 15 c
-put x and shr q 24 15 d
+put x 0 a
+put x 4 b
+put x 8 c
+put x 12 d
+a = get x 1
+b = get x 5
+c = get x 9
+d = get x 13
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 1 a
+put x 5 b
+put x 9 c
+put x 13 d
+a = get x 2
+b = get x 6
+c = get x 10
+d = get x 14
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 2 a
+put x 6 b
+put x 10 c
+put x 14 d
+a = get x 3
+b = get x 7
+c = get x 11
+d = get x 15
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 3 a
+put x 7 b
+put x 11 c
+put x 15 d
+a = get x 0
+b = get x 5
+c = get x 10
+d = get x 15
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 0 a
+put x 5 b
+put x 10 c
+put x 15 d
+a = get x 1
+b = get x 6
+c = get x 11
+d = get x 12
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 1 a
+put x 6 b
+put x 11 c
+put x 12 d
+a = get x 2
+b = get x 7
+c = get x 8
+d = get x 13
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 2 a
+put x 7 b
+put x 8 c
+put x 13 d
+a = get x 3
+b = get x 4
+c = get x 9
+d = get x 14
+a = add a b
+d = rotl xor d a 16
+c = add c d
+b = rotl xor b c 12
+a = add a b
+d = rotl xor d a 8
+c = add c d
+b = rotl xor b c 7
+put x 3 a
+put x 4 b
+put x 9 c
+put x 14 d
+end
 end
 
-note one column round and one diagonal round (RFC 8439 2.3); i is a constant in each unrolled copy,
-note so q folds to a number
-fn chacha20_dround x edit uint 16 to void
-for i ulong 4 unroll
-chacha20_qr x or or or i shl add i 4 8 shl add i 8 16 shl add i 12 24
-end
-for i ulong 4 unroll
-chacha20_qr x or or or i shl add and add i 1 3 4 8 shl add and add i 2 3 8 16 shl add and add i 3 3 12 24
-end
-end
-
-note RFC 8439 2.3 state: constants, key words, counter, nonce words (len kn = 44, ctr < 2^32)
 fn chacha20_init s edit uint 16 kn view uchar * ctr ulong to void
 put s 0 0x61707865
 put s 1 0x3320646e
@@ -84,9 +187,7 @@ x = uint 0
 for i ulong 16 unroll
 put w i get s i
 end
-for r ulong 10
-chacha20_dround w
-end
+chacha20_rounds w
 for i ulong 16 unroll
 x = add get w i get s i
 put ks mul i 4 uchar and x 0xff
@@ -112,16 +213,39 @@ ret add o k
 end
 
 note buf ^= keystream blocks of s, s[12] counting up from its initial value; w, ks scratch
+note fast full 64-byte block: run 20 rounds on s into w, XOR directly into buf[o..o+64), s[12] += 1
+fn chacha20_xor64 s edit uint 16 w edit uint 16 buf edit uchar * o ulong to void
+x = uint 0
+q = ulong 0
+for i ulong 16 unroll
+put w i get s i
+end
+chacha20_rounds w
+for i ulong 16 unroll
+x = add get w i get s i
+q = add o mul i 4
+put buf q xor get buf q uchar and x 0xff
+put buf add q 1 xor get buf add q 1 uchar and shr x 8 0xff
+put buf add q 2 xor get buf add q 2 uchar and shr x 16 0xff
+put buf add q 3 xor get buf add q 3 uchar shr x 24
+end
+put s 12 add get s 12 1
+end
+
 fn chacha20_run s edit uint 16 w edit uint 16 ks edit uchar 64 buf edit uchar * to void
 n = len buf
 o = ulong 0
 for h ulong add shr n 22 1
 for l ulong 65536
-if ge o n
+if gt add o 64 n
 break
 end
-o = chacha20_step s w ks buf o
+chacha20_xor64 s w buf o
+o = add o 64
 end
+end
+if lt o n
+o = chacha20_step s w ks buf o
 end
 end
 
@@ -185,12 +309,12 @@ end
 end
 
 note h = (h + block b + hib * 2^128) * r mod 2^130 - 5 (partial: limbs below 2^26 + 2^6)
-fn poly1305_block p edit ulong 24 b view uchar 16 hib ulong to void
-h0 = add get p 9 and ulong chacha20_ld32 b 0 0x3ffffff
-h1 = add get p 10 and shr ulong chacha20_ld32 b 3 2 0x3ffffff
-h2 = add get p 11 and shr ulong chacha20_ld32 b 6 4 0x3ffffff
-h3 = add get p 12 and shr ulong chacha20_ld32 b 9 6 0x3ffffff
-h4 = add get p 13 or shr ulong chacha20_ld32 b 12 8 shl hib 24
+fn poly1305_block_at p edit ulong 24 b view uchar * o ulong hib ulong to void
+h0 = add get p 9 and ulong chacha20_ld32 b o 0x3ffffff
+h1 = add get p 10 and shr ulong chacha20_ld32 b add o 3 2 0x3ffffff
+h2 = add get p 11 and shr ulong chacha20_ld32 b add o 6 4 0x3ffffff
+h3 = add get p 12 and shr ulong chacha20_ld32 b add o 9 6 0x3ffffff
+h4 = add get p 13 or shr ulong chacha20_ld32 b add o 12 8 shl hib 24
 d = mul h0 get p 0
 d = add d mul h1 get p 8
 d = add d mul h2 get p 7
@@ -230,6 +354,10 @@ end
 note absorb m: whole 16-byte blocks with the 2^128 bit; a final partial block either RFC 8439 2.5
 note style (pad 1: append 0x01, zero fill, no 2^128 bit) or zero padded to a whole block as the
 note AEAD construction of 2.8 requires (pad 0). b is the caller's 16-byte block scratch.
+fn poly1305_block p edit ulong 24 b view uchar 16 hib ulong to void
+poly1305_block_at p b 0 hib
+end
+
 fn poly1305_feed p edit ulong 24 b edit uchar 16 m view uchar * pad ulong to void
 n = len m
 o = ulong 0
@@ -238,10 +366,7 @@ for l ulong 65536
 if gt add o 16 n
 break
 end
-for i ulong 16 unroll
-put b i get m add o i
-end
-poly1305_block p b 1
+poly1305_block_at p m o 1
 o = add o 16
 end
 end

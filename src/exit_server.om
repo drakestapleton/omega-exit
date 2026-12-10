@@ -562,6 +562,7 @@ end
 end
 if eq get mx_app_eof slot 0
 if ne and ev 25 0
+for burst ulong 4
 rn = pl_sock_recv_nb ufd io 0 TN_MAX_CHUNK
 if gt rn 0
 src = tn_send_frame_sid cfd EX_F_MUX_DATA sid 0 io ulong rn
@@ -582,10 +583,13 @@ if eq get mx_wlen slot 0
 mx_close_slot slot
 end
 end
+break
 else
 if and ne rn -11 ne rn -4
 ign = tn_send_frame_sid cfd EX_F_MUX_CLOSE sid 0 emp 0
 mx_close_slot slot
+end
+break
 end
 end
 end

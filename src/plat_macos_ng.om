@@ -40,6 +40,7 @@ global pl_sa uchar 16
 global pl_opt uchar 4
 global pl_wst uchar 4
 global pl_u64b uchar 8
+global pl_tv uchar 16
 global pl_pbuf uchar 4096
 global pl_io uchar 32816
 global pl_pfd uchar 8192
@@ -195,7 +196,7 @@ if eq n 0
 ret
 end
 if gt n 32816
-n = ulong 32816
+trap 3
 end
 pl_p64 ulong 0 ulong libptr pl_io 0 32816
 pl_p64 ulong 8 add base off
@@ -211,7 +212,7 @@ if eq n 0
 ret
 end
 if gt n 32816
-n = ulong 32816
+trap 3
 end
 for i ulong n bound 32816
 put pl_io i get src i
@@ -386,9 +387,18 @@ fn pl_set_sock_opts fd int is_tun bool to void
 pl_setsockopt_int fd 6 1 1
 pl_setsockopt_int fd 65535 8 1
 pl_setsockopt_int fd 65535 4130 1
+note Preserve Darwin 4MiB TCP auto-tuning (no fixed SO_SNDBUF/SO_RCVBUF cap); set SO_SNDTIMEO=30s
 if is_tun
-pl_setsockopt_int fd 65535 4097 262144
-pl_setsockopt_int fd 65535 4098 262144
+for i ulong 16
+put pl_tv i 0
+end
+put pl_tv 0 30
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong 65535
+pl_p64 ulong 16 ulong 4101
+pl_p64 ulong 24 ulong libptr pl_tv 0 16
+pl_p64 ulong 32 ulong 16
+ign = libcall get pl_fn 10 pl_rg 0 128
 end
 end
 
@@ -544,6 +554,23 @@ ret 0
 end
 if gt n 32816
 n = ulong 32816
+end
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong libptr pl_io 0 32816
+pl_p64 ulong 16 n
+pl_p64 ulong 24 ulong 128
+r0 = libcall get pl_fn 6 pl_rg 0 128
+if ge r0 0
+if gt r0 0
+for i ulong ulong r0 bound 32816
+put buf add off i get pl_io i
+end
+end
+ret r0
+end
+e0 = pl_norm_err r0
+if and ne e0 -11 ne e0 -4
+ret e0
 end
 if ge timeout_ms 0
 ul_put_u32 pfd 0 ulong fd

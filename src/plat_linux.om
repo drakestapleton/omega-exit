@@ -10,6 +10,7 @@ global pl_sa uchar 16
 global pl_opt uchar 4
 global pl_bufopt uchar 4
 global pl_wst uchar 4
+global pl_tv uchar 16
 
 fn pl_init to void
 end
@@ -109,13 +110,13 @@ put pl_opt 2 0
 put pl_opt 3 0
 ign1 = sockopt fd 6 1 pl_opt 0 4
 ign2 = sockopt fd 1 9 pl_opt 0 4
+note Preserve Linux TCP auto-tuning (no fixed SO_SNDBUF/SO_RCVBUF cap); set SO_SNDTIMEO=30s against deadlock
 if is_tun
-put pl_bufopt 0 0
-put pl_bufopt 1 0
-put pl_bufopt 2 4
-put pl_bufopt 3 0
-ign3 = sockopt fd 1 7 pl_bufopt 0 4
-ign4 = sockopt fd 1 8 pl_bufopt 0 4
+for i ulong 16
+put pl_tv i 0
+end
+put pl_tv 0 30
+ign3 = sockopt fd 1 21 pl_tv 0 16
 end
 end
 
@@ -296,6 +297,10 @@ end
 fn pl_sock_recv fd int buf edit uchar * off ulong n ulong timeout_ms long to long
 if eq n 0
 ret 0
+end
+r0 = recv fd buf off n 64
+if and ne r0 -11 ne r0 -4
+ret r0
 end
 while true bound 1024
 if ge timeout_ms 0
