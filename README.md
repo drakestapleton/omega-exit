@@ -1,12 +1,17 @@
-# `omega-exit` — DIY Sovereign VPN Replacement in Pure Seeded Omega (OM-2)
+# `omega-exit` — Sealed Pure-Omega Encrypted Exit Appliance (`OMTN01`)
 
 > **Zero-Ask Pledge:** Nothing for sale. No login, no email wall, no waitlist, no telemetry, no cookies, and zero trackers. Licensed under **Apache-2.0 WITH LLVM-exception**.
 
-## What This Unlocks for You
+## Loop 4 — Sealed Single-Purpose Network Exit Appliance
 
-Instead of paying a commercial VPN company every month to install a `609 MiB` closed-source app, root helpers, and kernel/network extensions—and trusting their "no-logs" marketing copy—`omega-exit` lets you run your own encrypted personal exit tunnel in **5 minutes** on a free-tier cloud VM, a `$4/mo` VPS, or a spare Raspberry Pi 5 at a friend or family member's house.
+`omega-exit` is a sealed, single-purpose encrypted egress appliance compiled from **100% Pure Seeded Omega (`OM-2`)**—zero C, zero `libc`, zero Go, zero Rust, zero Docker, zero `.ko` kernel modules, zero third-party coordination planes, and zero root daemons on macOS. Rather than bolting a `609 MiB` commercial VPN client, privileged root helper, and kernel network extension onto a host, `omega-exit` reduces authenticated egress to a `117.4 KiB` static Linux ARM64 ELF server and a `162.2 KiB` macOS client where no interactive shell, no `libc`, and no unverified syscall surface exists to exploit.
 
-Think of it like owning a private locked mailbox with a deadbolt in another city instead of paying a giant mail-forwarding company to open, inspect, and re-stamp everyone's envelopes. Both ends run tiny binaries compiled from **100% Pure Seeded Omega (OM-2)**—zero C, zero libc, zero Go, zero Rust, zero Docker, zero Tailscale/Headscale control planes, and zero root daemons on macOS.
+Think of it like a **sealed, single-purpose cryptographic bulkhead**: every connection is gated by mutual RFC 8032 Ed25519 allowlisting, ephemeral X25519 + ChaCha20-Poly1305 (`OMTN01`), a `memfd` anti-replay ring, and a fail-closed SSRF guard (`127.0.0.1` and `169.254.169.254` refused before dial)—built both for autonomous machine-native nodes on bare silicon and for personal self-hosted exits on a spare Raspberry Pi 5 or Linux VM.
+
+### Non-Negotiable Epistemic Floor
+
+- **Fail-Closed Negative Controls:** Wildcard `0.0.0.0` bind (`exit 12`), SSRF loopback/metadata dials (`curl rc=97`), and unlisted Ed25519 peer keys (`curl rc=97`) are tested live and must fail closed.
+- **Deterministic Verification & Honest Scope:** Every binary is SHA-256 locked (`bin/SHA256SUMS.txt`), RFC 7748/8032/8439 self-tested on ARM64 Linux and Apple Silicon, and all unbuilt/unmeasured surfaces (L3 UDP/ICMP, commercial VPN live throughput, formal side-channel audit) remain explicitly labeled `NOT_RUN` / `NOT_QUALIFIED` below.
 
 ---
 
