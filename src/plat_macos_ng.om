@@ -25,13 +25,21 @@ text pl_s_getenv "getenv"
 text pl_s_exit "_exit"
 text pl_s_strlen "strlen"
 text pl_s_memcpy "memcpy"
+text pl_s_fcntl "__fcntl"
+text pl_s_usleep "usleep"
+text pl_s_errno "__error"
+text pl_s_signal "signal"
+text pl_s_realloc "realloc"
+text pl_s_memset "memset"
+text pl_s_memmove "memmove"
 
 global pl_rg uchar 128
 global pl_nm uchar 256
-global pl_fn ulong 24
+global pl_fn ulong 32
 global pl_sa uchar 16
 global pl_opt uchar 4
 global pl_wst uchar 4
+global pl_u64b uchar 8
 global pl_pbuf uchar 4096
 global pl_io uchar 32816
 global pl_pfd uchar 8192
@@ -82,11 +90,146 @@ put pl_fn 17 pl_sym pl_s_getenv
 put pl_fn 18 pl_sym pl_s_exit
 put pl_fn 19 pl_sym pl_s_strlen
 put pl_fn 20 pl_sym pl_s_memcpy
+put pl_fn 21 pl_sym pl_s_fcntl
+put pl_fn 22 pl_sym pl_s_usleep
+put pl_fn 23 pl_sym pl_s_errno
+put pl_fn 24 pl_sym pl_s_signal
+put pl_fn 25 pl_sym pl_s_realloc
+put pl_fn 26 pl_sym pl_s_memset
+put pl_fn 27 pl_sym pl_s_memmove
+pl_p64 ulong 0 ulong 13
+pl_p64 ulong 8 ulong 1
+ign = libcall get pl_fn 24 pl_rg 0 128
 end
 
 fn pl_exit code int to void
 pl_p64 ulong 0 ulong code
 ign = libcall get pl_fn 18 pl_rg 0 128
+end
+
+fn pl_errno to long
+p = ulong libcall get pl_fn 23 pl_rg 0 128
+if eq p 0
+ret 0
+end
+pl_p64 ulong 0 ulong libptr pl_u64b 0 8
+pl_p64 ulong 8 p
+pl_p64 ulong 16 ulong 4
+ign = libcall get pl_fn 20 pl_rg 0 128
+e = ulong get pl_u64b 0
+e = or e shl ulong get pl_u64b 1 8
+e = or e shl ulong get pl_u64b 2 16
+e = or e shl ulong get pl_u64b 3 24
+ret long e
+end
+
+fn pl_norm_err r long to long
+if ge r 0
+ret r
+end
+e = pl_errno
+if eq e 35
+ret -11
+end
+if eq e 4
+ret -4
+end
+if eq e 36
+ret -115
+end
+if gt e 0
+ret neg e
+end
+ret -1
+end
+
+fn pl_sleep_ms ms ulong to void
+pl_p64 ulong 0 mul ms 1000
+ign = libcall get pl_fn 22 pl_rg 0 128
+end
+
+fn pl_realloc ptr ulong old_bytes ulong new_bytes ulong to ulong
+pl_p64 ulong 0 ptr
+pl_p64 ulong 8 new_bytes
+np = ulong libcall get pl_fn 25 pl_rg 0 128
+if eq np 0
+ret 0
+end
+if gt new_bytes old_bytes
+pl_p64 ulong 0 add np old_bytes
+pl_p64 ulong 8 ulong 0
+pl_p64 ulong 16 sub new_bytes old_bytes
+ign = libcall get pl_fn 26 pl_rg 0 128
+end
+ret np
+end
+
+fn pl_u64_get base ulong idx ulong to ulong
+pl_p64 ulong 0 ulong libptr pl_u64b 0 8
+pl_p64 ulong 8 add base mul idx 8
+pl_p64 ulong 16 ulong 8
+ign = libcall get pl_fn 20 pl_rg 0 128
+v = ulong get pl_u64b 0
+v = or v shl ulong get pl_u64b 1 8
+v = or v shl ulong get pl_u64b 2 16
+v = or v shl ulong get pl_u64b 3 24
+v = or v shl ulong get pl_u64b 4 32
+v = or v shl ulong get pl_u64b 5 40
+v = or v shl ulong get pl_u64b 6 48
+v = or v shl ulong get pl_u64b 7 56
+ret v
+end
+
+fn pl_u64_put base ulong idx ulong val ulong to void
+for i ulong 8
+put pl_u64b i uchar and shr val mul i ulong 8 ulong 255
+end
+pl_p64 ulong 0 add base mul idx 8
+pl_p64 ulong 8 ulong libptr pl_u64b 0 8
+pl_p64 ulong 16 ulong 8
+ign = libcall get pl_fn 20 pl_rg 0 128
+end
+
+fn pl_mem_read base ulong off ulong dst edit uchar * n ulong to void
+if eq n 0
+ret
+end
+if gt n 32816
+n = ulong 32816
+end
+pl_p64 ulong 0 ulong libptr pl_io 0 32816
+pl_p64 ulong 8 add base off
+pl_p64 ulong 16 n
+ign = libcall get pl_fn 20 pl_rg 0 128
+for i ulong n bound 32816
+put dst i get pl_io i
+end
+end
+
+fn pl_mem_write base ulong off ulong src view uchar * n ulong to void
+if eq n 0
+ret
+end
+if gt n 32816
+n = ulong 32816
+end
+for i ulong n bound 32816
+put pl_io i get src i
+end
+pl_p64 ulong 0 add base off
+pl_p64 ulong 8 ulong libptr pl_io 0 32816
+pl_p64 ulong 16 n
+ign = libcall get pl_fn 20 pl_rg 0 128
+end
+
+fn pl_mem_move base ulong dst_off ulong src_off ulong n ulong to void
+if eq n 0
+ret
+end
+pl_p64 ulong 0 add base dst_off
+pl_p64 ulong 8 add base src_off
+pl_p64 ulong 16 n
+ign = libcall get pl_fn 27 pl_rg 0 128
 end
 
 fn pl_getenv name view uchar * dst edit uchar * cap ulong to long
@@ -225,6 +368,20 @@ pl_p64 ulong 32 ulong 4
 ign = libcall get pl_fn 10 pl_rg 0 128
 end
 
+fn pl_set_nonblock fd int to void
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong 3
+pl_p64 ulong 16 ulong 0
+fl = libcall get pl_fn 21 pl_rg 0 128
+if lt fl 0
+ret
+end
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong 4
+pl_p64 ulong 16 or ulong fl ulong 4
+ign = libcall get pl_fn 21 pl_rg 0 128
+end
+
 fn pl_set_sock_opts fd int is_tun bool to void
 pl_setsockopt_int fd 6 1 1
 pl_setsockopt_int fd 65535 8 1
@@ -248,6 +405,7 @@ ret fd
 end
 pl_setsockopt_int int fd 65535 4 1
 pl_setsockopt_int int fd 65535 512 1
+pl_setsockopt_int int fd 65535 4130 1
 pl_fill_sa ipv4 port
 pl_p64 ulong 0 ulong fd
 pl_p64 ulong 8 ulong libptr pl_sa 0 16
@@ -267,11 +425,29 @@ end
 ret fd
 end
 
+fn pl_tcp_listen_nb ipv4 ulong port ulong to long
+fd = pl_tcp_listen ipv4 port
+if lt fd 0
+ret fd
+end
+pl_set_nonblock int fd
+ret fd
+end
+
 fn pl_tcp_accept_now lfd int to long
 pl_p64 ulong 0 ulong lfd
 pl_p64 ulong 8 ulong 0
 pl_p64 ulong 16 ulong 0
 ret libcall get pl_fn 3 pl_rg 0 128
+end
+
+fn pl_tcp_accept_nb lfd int to long
+r = pl_tcp_accept_now lfd
+if lt r 0
+ret pl_norm_err r
+end
+pl_set_nonblock int r
+ret r
 end
 
 fn pl_tcp_connect ipv4 ulong port ulong to long
@@ -315,6 +491,27 @@ pl_p64 ulong 24 ulong 0
 ret libcall get pl_fn 5 pl_rg 0 128
 end
 
+fn pl_sock_send_nb fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+if gt n 32816
+n = ulong 32816
+end
+for i ulong n bound 32816
+put pl_io i get buf add off i
+end
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong libptr pl_io 0 32816
+pl_p64 ulong 16 n
+pl_p64 ulong 24 ulong 128
+r = libcall get pl_fn 5 pl_rg 0 128
+if lt r 0
+ret pl_norm_err r
+end
+ret r
+end
+
 fn pl_pollfds pfds edit uchar * n ulong timeout_ns long to long
 if gt n 8192
 n = ulong 8192
@@ -331,6 +528,9 @@ pl_p64 ulong 0 ulong libptr pl_pfd 0 8192
 pl_p64 ulong 8 nfds
 pl_p64 ulong 16 ulong tms
 r = libcall get pl_fn 7 pl_rg 0 128
+if lt r 0
+ret pl_norm_err r
+end
 for i ulong n bound 8192
 put pfds i get pl_pfd i
 end
@@ -382,6 +582,29 @@ r = libcall get pl_fn 6 pl_rg 0 128
 if gt r 0
 for i ulong ulong r bound 32816
 put buf i get pl_io i
+end
+end
+ret r
+end
+
+fn pl_sock_recv_nb fd int buf edit uchar * off ulong n ulong to long
+if eq n 0
+ret 0
+end
+if gt n 32816
+n = ulong 32816
+end
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong libptr pl_io 0 32816
+pl_p64 ulong 16 n
+pl_p64 ulong 24 ulong 128
+r = libcall get pl_fn 6 pl_rg 0 128
+if lt r 0
+ret pl_norm_err r
+end
+if gt r 0
+for i ulong ulong r bound 32816
+put buf add off i get pl_io i
 end
 end
 ret r

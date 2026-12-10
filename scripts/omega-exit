@@ -110,6 +110,10 @@ stop_proxy() {
     launchctl bootout "gui/${UID_NUM}" "${PLIST}" 2>/dev/null || true
     rm -f "${PLIST}"
     pkill -x "omega-exit-client-macos" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      pgrep -x "omega-exit-client-macos" >/dev/null 2>&1 || break
+      sleep 0.1
+    done
   else
     if [ -f "${PID_FILE}" ]; then
       local PID
@@ -224,8 +228,8 @@ cmd_on() {
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>OMEGA_EXIT_INETD</key>
-    <string>1</string>
+    <key>OMEGA_EXIT_BIND_PORT</key>
+    <string>${PORT}</string>
     <key>OMEGA_EXIT_SRV_IP</key>
     <string>${SRV_IP}</string>
     <key>OMEGA_EXIT_SRV_PORT</key>
@@ -235,28 +239,31 @@ cmd_on() {
     <key>OMEGA_EXIT_PEER</key>
     <string>${SRV_PUB}</string>
   </dict>
-  <key>Sockets</key>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>SoftResourceLimits</key>
   <dict>
-    <key>Listeners</key>
-    <dict>
-      <key>SockNodeName</key>
-      <string>127.0.0.1</string>
-      <key>SockServiceName</key>
-      <string>${PORT}</string>
-      <key>SockType</key>
-      <string>stream</string>
-    </dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
   </dict>
-  <key>inetdCompatibility</key>
+  <key>HardResourceLimits</key>
   <dict>
-    <key>Wait</key>
-    <false/>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
   </dict>
+  <key>StandardErrorPath</key>
+  <string>/tmp/omega-exit-client.stderr</string>
 </dict>
 </plist>
 EOF
     chmod 600 "${PLIST}"
     launchctl bootstrap "gui/${UID_NUM}" "${PLIST}"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+      nc -z 127.0.0.1 "${PORT}" >/dev/null 2>&1 && break
+      sleep 0.1
+    done
   else
     nohup "${BIN}" connect "127.0.0.1:${PORT}" \
       --server "${SRV_IP}:${SRV_PORT}" \
