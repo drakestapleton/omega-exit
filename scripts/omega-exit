@@ -109,9 +109,18 @@ stop_proxy() {
   if [ "${OS}" = "Darwin" ]; then
     launchctl bootout "gui/${UID_NUM}" "${PLIST}" 2>/dev/null || true
     rm -f "${PLIST}"
+    local WP
+    for WP in "${HOME}/Library/LaunchAgents"/com.omega.exit.worker.*.plist; do
+      [ -e "${WP}" ] || continue
+      launchctl bootout "gui/${UID_NUM}" "${WP}" 2>/dev/null || true
+      rm -f "${WP}"
+    done
+    pkill -x "omega-exit-pool-macos" 2>/dev/null || true
     pkill -x "omega-exit-client-macos" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      pgrep -x "omega-exit-client-macos" >/dev/null 2>&1 || break
+      if ! pgrep -x "omega-exit-pool-macos" >/dev/null 2>&1 && ! pgrep -x "omega-exit-client-macos" >/dev/null 2>&1; then
+        break
+      fi
       sleep 0.1
     done
   else
@@ -288,6 +297,173 @@ EOF
   fi
 }
 
+cmd_pool() {
+  ensure_dirs
+  if [ "${OS}" != "Darwin" ] || [ "${ARCH}" != "arm64" ]; then
+    echo "Pool mode currently requires Apple Silicon macOS (bin/omega-exit-pool-macos)." >&2
+    exit 1
+  fi
+  if [ ! -f "${KEY_FILE}" ]; then
+    echo "Client key not found at ${KEY_FILE}. Run: omega-exit init" >&2
+    exit 1
+  fi
+  local CLIENT_BIN POOL_BIN SPEC="${1:-all}"
+  CLIENT_BIN="$(detect_client_bin)"
+  POOL_BIN="${BIN_DIR}/omega-exit-pool-macos"
+  if [ ! -x "${CLIENT_BIN}" ] || [ ! -x "${POOL_BIN}" ]; then
+    echo "Missing client or pool binary in ${BIN_DIR}. Run scripts/build.sh first." >&2
+    exit 1
+  fi
+
+  local NODE_LIST=()
+  if [ "${SPEC}" = "all" ]; then
+    while IFS=$'	' read -r NID _REST; do
+      [ -n "${NID}" ] && NODE_LIST+=("${NID}")
+    done < <(awk -F'	' 'NR>1 && $1 != "" {print}' "${NODES_FILE}")
+  else
+    IFS=',' read -r -a NODE_LIST <<< "${SPEC}"
+  fi
+  if [ "${#NODE_LIST[@]}" -lt 1 ]; then
+    echo "No exit nodes configured in ${NODES_FILE}. Run: omega-exit add-node ..." >&2
+    exit 1
+  fi
+
+  stop_auto
+  stop_proxy
+  mkdir -p "${HOME}/Library/LaunchAgents"
+
+  local WPORT=$((PORT + 1))
+  local BACKENDS=""
+  local POOLED=""
+  local NID LINE SRV_IP SRV_PUB SRV_PORT WPLIST WPORTS=()
+  for NID in "${NODE_LIST[@]}"; do
+    LINE="$(awk -F'	' -v n="${NID}" 'NR>1 && $1 == n {print; exit}' "${NODES_FILE}")"
+    if [ -z "${LINE}" ]; then
+      echo "Unknown node '${NID}' in ${NODES_FILE}." >&2
+      stop_proxy
+      exit 1
+    fi
+    SRV_IP="$(printf '%s' "${LINE}" | cut -f3)"
+    SRV_PUB="$(printf '%s' "${LINE}" | cut -f4)"
+    SRV_PORT="$(printf '%s' "${LINE}" | cut -f5)"
+    [ -n "${SRV_PORT}" ] || SRV_PORT="19430"
+    WPLIST="${HOME}/Library/LaunchAgents/com.omega.exit.worker.${NID}.plist"
+    cat >"${WPLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.omega.exit.worker.${NID}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${CLIENT_BIN}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OMEGA_EXIT_BIND_PORT</key>
+    <string>${WPORT}</string>
+    <key>OMEGA_EXIT_SRV_IP</key>
+    <string>${SRV_IP}</string>
+    <key>OMEGA_EXIT_SRV_PORT</key>
+    <string>${SRV_PORT}</string>
+    <key>OMEGA_EXIT_KEY</key>
+    <string>${KEY_FILE}</string>
+    <key>OMEGA_EXIT_PEER</key>
+    <string>${SRV_PUB}</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>StandardErrorPath</key>
+  <string>${HOME}/Library/Logs/omega-exit-worker-${NID}.stderr</string>
+</dict>
+</plist>
+EOF
+    chmod 600 "${WPLIST}"
+    launchctl bootstrap "gui/${UID_NUM}" "${WPLIST}"
+    WPORTS+=("${WPORT}")
+    BACKENDS="${BACKENDS:+${BACKENDS},}${WPORT}"
+    POOLED="${POOLED:+${POOLED},}${NID}"
+    WPORT=$((WPORT + 1))
+  done
+
+  local P
+  for P in "${WPORTS[@]}"; do
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+      nc -z 127.0.0.1 "${P}" >/dev/null 2>&1 && break
+      sleep 0.1
+    done
+  done
+
+  cat >"${PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.omega.exit</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${POOL_BIN}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OMEGA_EXIT_BIND_PORT</key>
+    <string>${PORT}</string>
+    <key>OMEGA_EXIT_BACKENDS</key>
+    <string>${BACKENDS}</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>StandardErrorPath</key>
+  <string>${HOME}/Library/Logs/omega-exit-pool.stderr</string>
+</dict>
+</plist>
+EOF
+  chmod 600 "${PLIST}"
+  launchctl bootstrap "gui/${UID_NUM}" "${PLIST}"
+
+  local READY=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    if nc -z 127.0.0.1 "${PORT}" >/dev/null 2>&1; then
+      READY=1
+      break
+    fi
+    sleep 0.1
+  done
+  if [ "${READY}" -ne 1 ]; then
+    echo "WARNING: omega-exit-pool-macos did not listen on 127.0.0.1:${PORT} within 3s (see ${HOME}/Library/Logs/omega-exit-pool.stderr)" >&2
+  fi
+  printf 'pool:%s
+' "${POOLED}" > "${ACTIVE_FILE}"
+  chmod 600 "${ACTIVE_FILE}"
+  echo "omega-exit POOL (${#NODE_LIST[@]} nodes: ${POOLED}) ENABLED on 127.0.0.1:${PORT} -> backends ${BACKENDS}."
+}
+
 cmd_system_on() {
   if [ "${OS}" != "Darwin" ]; then
     echo "On Linux/WSL 2, export proxy env vars or configure your browser/DE SOCKS5 proxy to 127.0.0.1:${PORT}:"
@@ -340,13 +516,43 @@ cmd_chrome() {
 }
 
 cmd_speedtest() {
-  echo "Running 25 MB download speed test through omega-exit SOCKS5 (127.0.0.1:${PORT})..."
-  curl -fsSL --socks5-hostname "127.0.0.1:${PORT}" -o /dev/null \
-    -w "Downloaded: %{size_download} bytes in %{time_total}s -> %{speed_download} B/s\n" \
-    "https://speed.cloudflare.com/__down?bytes=25000000" | awk '
-      {print}
-      /->/ {printf "Throughput: %.1f Mbps\n", ($7 * 8) / 1000000}
-    '
+  local CUR
+  CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo "")"
+  if [[ "${CUR}" == pool:* ]]; then
+    local NODES_CSV="${CUR#pool:}"
+    local N_WORKERS
+    N_WORKERS="$(awk -F',' '{print NF}' <<< "${NODES_CSV}")"
+    [ "${N_WORKERS}" -ge 2 ] || N_WORKERS=4
+    echo "Running ${N_WORKERS}-stream parallel pool speed test (${N_WORKERS} x 20 MB via 127.0.0.1:${PORT})..."
+    python3 - "${PORT}" "${N_WORKERS}" <<'PYST'
+import subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+port, n = int(sys.argv[1]), int(sys.argv[2])
+url = "https://ash-speed.hetzner.com/100MB.bin"
+def fetch(_):
+    r = subprocess.run(
+        ["curl", "-fsS", "--max-time", "30", "--socks5-hostname", f"127.0.0.1:{port}",
+         "-r", "0-19999999", "-o", "/dev/null", "-w", "%{size_download}", url],
+        capture_output=True, text=True
+    )
+    return int(r.stdout.strip()) if r.returncode == 0 else 0
+t0 = time.monotonic()
+with ThreadPoolExecutor(max_workers=n) as ex:
+    got = list(ex.map(fetch, range(n)))
+dt = time.monotonic() - t0
+tot = sum(got)
+print(f"Downloaded: {tot} bytes across {n} streams in {dt:.2f}s -> {tot/dt/1e6:.2f} MB/s")
+print(f"Combined Throughput: {(tot*8)/(dt*1e6):.1f} Mbps")
+PYST
+  else
+    echo "Running 25 MB download speed test through omega-exit SOCKS5 (127.0.0.1:${PORT})..."
+    curl -fsSL --socks5-hostname "127.0.0.1:${PORT}" -o /dev/null \
+      -w "Downloaded: %{size_download} bytes in %{time_total}s -> %{speed_download} B/s\n" \
+      "https://speed.cloudflare.com/__down?bytes=25000000" | awk '
+        {print}
+        /->/ {printf "Throughput: %.1f Mbps\n", ($7 * 8) / 1000000}
+      '
+  fi
 }
 
 cmd_status() {
@@ -354,7 +560,7 @@ cmd_status() {
     if launchctl print "gui/${UID_NUM}/com.omega.exit" >/dev/null 2>&1; then
       local CUR
       CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo unknown)"
-      echo "Pure-Omega Proxy:       ACTIVE (127.0.0.1:${PORT}, node=${CUR}, launchd socket-activated)"
+      echo "Pure-Omega Proxy:       ACTIVE (127.0.0.1:${PORT}, node=${CUR}, launchd KeepAlive)"
     else
       echo "Pure-Omega Proxy:       STOPPED"
     fi
@@ -386,6 +592,7 @@ case "${CMD}" in
   init)       cmd_init "$@" ;;
   add-node)   cmd_add_node "$@" ;;
   on|use)     cmd_on "$@" ;;
+  pool)       cmd_pool "$@" ;;
   auto|auto-on)
     if [ "${OS}" = "Darwin" ]; then
       start_auto_macos
@@ -423,6 +630,7 @@ omega-exit — Pure Seeded Omega (OM-2) Sovereign VPN Replacement
   omega-exit init                                      Generate your local Ed25519 keypair
   omega-exit add-node <id> <label> <ip> <pub> [port]   Register a self-hosted exit server
   omega-exit on <id>                                   Start encrypted SOCKS5 tunnel on 127.0.0.1:1080
+  omega-exit pool [all|id1,id2,...]                    Pool multiple exit VMs on 127.0.0.1:1080 (macOS)
   omega-exit auto                                      Auto-pick fastest healthy exit node every 60s
   omega-exit auto-off                                  Keep current node, disable auto-switching
   omega-exit system-on [Wi-Fi]                         Route macOS apps & browsers system-wide

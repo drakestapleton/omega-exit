@@ -5,6 +5,7 @@
 #   - omega-exit-client-x86linux  (static x86_64 Linux ELF, zero libc — Linux & Windows WSL 2)
 #   - omega-exit-client-a64linux  (static AArch64 Linux ELF, zero libc — Linux ARM64 & Raspberry Pi 5)
 #   - omega-exit-client-macos     (native Apple Silicon ARM64 Mach-O, ad-hoc signed)
+#   - omega-exit-pool-macos       (native Apple Silicon ARM64 Mach-O multi-VM pool router, ad-hoc signed)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,20 +47,18 @@ build_linux_pair() {
   done
 }
 
-build_macos_client() {
-  local OUT="$ROOT/bin/omega-exit-client-macos"
+build_macos_bin() {
+  local NAME="$1"
+  shift
+  local OUT="$ROOT/bin/${NAME}"
   local SRC_TMP
-  SRC_TMP="$(mktemp -t omega-exit-macos.XXXXXX.om)"
+  SRC_TMP="$(mktemp -t "${NAME}.XXXXXX.om")"
   trap 'rm -f "$SRC_TMP" "${SRC_TMP}.ir" "${SRC_TMP}.opt.ir"' RETURN
 
   # Try direct `target a64macos` first; fall back to 3-stage Omega NG (`@ng a64 macho`) if needed.
   if {
     printf 'target a64macos\nom2\n'
-    cat "${CRYPTO[@]}" \
-      "$ROOT/src/plat_macos_ng.om" \
-      "$ROOT/src/util.om" \
-      "$ROOT/src/proto_client.om" \
-      "$ROOT/src/exit_client_macos.om"
+    cat "$@"
   } | "$OMC" > "${OUT}.tmp" 2>/dev/null && [ -s "${OUT}.tmp" ]; then
     chmod 0755 "${OUT}.tmp"
     mv -f "${OUT}.tmp" "$OUT"
@@ -88,11 +87,7 @@ build_macos_client() {
     fi
     {
       printf 'target macos\nom2\n'
-      cat "${CRYPTO[@]}" \
-        "$ROOT/src/plat_macos_ng.om" \
-        "$ROOT/src/util.om" \
-        "$ROOT/src/proto_client.om" \
-        "$ROOT/src/exit_client_macos.om"
+      cat "$@"
     } > "$SRC_TMP"
     { printf '@ng front-ir\n'; cat "$SRC_TMP"; } | "$NG_BIN" > "${SRC_TMP}.ir"
     { printf '@ng opt\n'; cat "${SRC_TMP}.ir"; } | "$NG_BIN" > "${SRC_TMP}.opt.ir"
@@ -127,7 +122,19 @@ fi
 
 if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-macos" ]; then
   echo "Building omega-exit-client-macos (a64macos Mach-O)..."
-  build_macos_client
+  build_macos_bin omega-exit-client-macos "${CRYPTO[@]}" \
+    "$ROOT/src/plat_macos_ng.om" \
+    "$ROOT/src/util.om" \
+    "$ROOT/src/proto_client.om" \
+    "$ROOT/src/exit_client_macos.om"
+fi
+
+if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-macos" ] || [ "$TARGET" = "pool-macos" ]; then
+  echo "Building omega-exit-pool-macos (a64macos Mach-O)..."
+  build_macos_bin omega-exit-pool-macos \
+    "$ROOT/src/plat_macos_ng.om" \
+    "$ROOT/src/util.om" \
+    "$ROOT/src/exit_pool_macos.om"
 fi
 
 (
@@ -137,7 +144,8 @@ fi
     omega-exit-server-a64linux \
     omega-exit-client-x86linux \
     omega-exit-client-a64linux \
-    omega-exit-client-macos > SHA256SUMS.txt
+    omega-exit-client-macos \
+    omega-exit-pool-macos > SHA256SUMS.txt
 )
 
 ls -lh "$ROOT/bin/"

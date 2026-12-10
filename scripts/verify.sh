@@ -36,7 +36,8 @@ if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
     echo "FAIL: macOS pure-OM keygen invalid lengths ($SLEN, $PLEN)" >&2
     exit 1
   fi
-  echo "PASS: macOS pure-OM client check + keygen (64-hex seed & pubkey)"
+  OMEGA_EXIT_CHECK=1 ./bin/omega-exit-pool-macos
+  echo "PASS: macOS pure-OM client + pool check + keygen (64-hex seed & pubkey)"
 elif [ "$OS" = "Linux" ]; then
   BIN_SUF="x86linux"
   [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && BIN_SUF="a64linux"

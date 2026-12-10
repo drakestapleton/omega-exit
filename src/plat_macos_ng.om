@@ -32,12 +32,15 @@ text pl_s_signal "signal"
 text pl_s_realloc "realloc"
 text pl_s_memset "memset"
 text pl_s_memmove "memmove"
+text pl_s_getsockopt "getsockopt"
+text pl_s_time "time"
 
 global pl_rg uchar 128
 global pl_nm uchar 256
 global pl_fn ulong 32
 global pl_sa uchar 16
 global pl_opt uchar 4
+global pl_optlen uchar 4
 global pl_wst uchar 4
 global pl_u64b uchar 8
 global pl_tv uchar 16
@@ -98,6 +101,8 @@ put pl_fn 24 pl_sym pl_s_signal
 put pl_fn 25 pl_sym pl_s_realloc
 put pl_fn 26 pl_sym pl_s_memset
 put pl_fn 27 pl_sym pl_s_memmove
+put pl_fn 28 pl_sym pl_s_getsockopt
+put pl_fn 29 pl_sym pl_s_time
 pl_p64 ulong 0 ulong 13
 pl_p64 ulong 8 ulong 1
 ign = libcall get pl_fn 24 pl_rg 0 128
@@ -414,7 +419,6 @@ if lt fd 0
 ret fd
 end
 pl_setsockopt_int int fd 65535 4 1
-pl_setsockopt_int int fd 65535 512 1
 pl_setsockopt_int int fd 65535 4130 1
 pl_fill_sa ipv4 port
 pl_p64 ulong 0 ulong fd
@@ -646,4 +650,61 @@ pl_p64 ulong 0 ulong 18446744073709551615
 pl_p64 ulong 8 ulong libptr pl_wst 0 4
 pl_p64 ulong 16 ulong 1
 ret libcall get pl_fn 12 pl_rg 0 128
+end
+
+fn pl_now_sec to ulong
+pl_p64 ulong 0 ulong 0
+ret ulong libcall get pl_fn 29 pl_rg 0 128
+end
+
+fn pl_getsockopt_int fd int lvl ulong opt ulong to long
+for i ulong 4
+put pl_opt i 0
+put pl_optlen i 0
+end
+put pl_optlen 0 4
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 lvl
+pl_p64 ulong 16 opt
+pl_p64 ulong 24 ulong libptr pl_opt 0 4
+pl_p64 ulong 32 ulong libptr pl_optlen 0 4
+r = libcall get pl_fn 28 pl_rg 0 128
+if lt r 0
+ret pl_norm_err r
+end
+v = ulong get pl_opt 0
+v = or v shl ulong get pl_opt 1 8
+v = or v shl ulong get pl_opt 2 16
+v = or v shl ulong get pl_opt 3 24
+ret long v
+end
+
+fn pl_tcp_connect_nb ipv4 ulong port ulong to long
+if eq ipv4 0
+ret -12
+end
+pl_p64 ulong 0 ulong 2
+pl_p64 ulong 8 ulong 1
+pl_p64 ulong 16 ulong 0
+fd = libcall get pl_fn 0 pl_rg 0 128
+if lt fd 0
+ret pl_norm_err fd
+end
+pl_setsockopt_int int fd 65535 4130 1
+pl_setsockopt_int int fd 6 1 1
+pl_set_nonblock int fd
+pl_fill_sa ipv4 port
+pl_p64 ulong 0 ulong fd
+pl_p64 ulong 8 ulong libptr pl_sa 0 16
+pl_p64 ulong 16 ulong 16
+cr = libcall get pl_fn 4 pl_rg 0 128
+if eq cr 0
+ret fd
+end
+e = pl_norm_err cr
+if eq e -115
+ret fd
+end
+pl_close int fd
+ret e
 end
