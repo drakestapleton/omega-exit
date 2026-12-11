@@ -472,9 +472,20 @@ cmd_system_on() {
   fi
   local SVC="${1:-Wi-Fi}"
   networksetup -setsocksfirewallproxy "${SVC}" 127.0.0.1 "${PORT}"
-  networksetup -setproxybypassdomains "${SVC}" 127.0.0.1 localhost "*.local" 192.168.1.0/24 10.0.0.0/8 169.254/16
+  networksetup -setproxybypassdomains "${SVC}" \
+    127.0.0.1 localhost "*.local" 192.168.1.0/24 10.0.0.0/8 100.64.0.0/10 169.254/16 "*.ts.net" \
+    accounts.google.com "*.accounts.google.com" accounts.youtube.com \
+    "*.googleapis.com" daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com \
+    generativelanguage.googleapis.com oauth2.googleapis.com apis.google.com \
+    "*.googleusercontent.com" antigravity.google "*.antigravity.google" \
+    gstatic.com "*.gstatic.com" \
+    github.com "*.github.com" github.githubassets.com \
+    appleid.apple.com login.microsoftonline.com "*.auth0.com" "*.clerk.com" "*.clerk.accounts.dev" "*.okta.com" \
+    challenges.cloudflare.com "*.hcaptcha.com" "*.recaptcha.net" \
+    runpod.io "*.runpod.io" digitalocean.com "*.digitalocean.com" \
+    "*.stripe.com" js.stripe.com m.stripe.network
   networksetup -setsocksfirewallproxystate "${SVC}" on
-  echo "macOS system SOCKS5 proxy ENABLED on '${SVC}' -> 127.0.0.1:${PORT} (local LAN bypassed)."
+  echo "macOS system SOCKS5 proxy ENABLED on '${SVC}' -> 127.0.0.1:${PORT} (LAN, Tailscale, OAuth, and Antigravity/Google APIs bypassed)."
 }
 
 cmd_system_off() {
