@@ -6,6 +6,7 @@
 #   - omega-exit-client-a64linux  (static AArch64 Linux ELF, zero libc — Linux ARM64 & Raspberry Pi 5)
 #   - omega-exit-client-macos     (native Apple Silicon ARM64 Mach-O, ad-hoc signed)
 #   - omega-exit-pool-macos       (native Apple Silicon ARM64 Mach-O multi-VM pool router, ad-hoc signed)
+#   - omega-exit-menubar-macos    (native Apple Silicon ARM64 Mach-O AppKit menu bar switcher, ad-hoc signed)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -146,6 +147,12 @@ if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-macos" ] || [ "$TARGET" = "poo
     "$ROOT/src/exit_pool_macos.om"
 fi
 
+if [ "$TARGET" = "all" ] || [ "$TARGET" = "client-macos" ] || [ "$TARGET" = "menubar-macos" ]; then
+  echo "Building omega-exit-menubar-macos (a64macos Mach-O AppKit menu bar)..."
+  build_macos_bin omega-exit-menubar-macos \
+    "$ROOT/src/exit_menubar_macos.om"
+fi
+
 (
   cd "$ROOT/bin"
   shasum -a 256 \
@@ -156,7 +163,8 @@ fi
     omega-exit-pool-x86linux \
     omega-exit-pool-a64linux \
     omega-exit-client-macos \
-    omega-exit-pool-macos > SHA256SUMS.txt
+    omega-exit-pool-macos \
+    omega-exit-menubar-macos > SHA256SUMS.txt
 )
 
 ls -lh "$ROOT/bin/"

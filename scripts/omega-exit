@@ -292,7 +292,7 @@ EOF
   printf '%s\n' "${NODE}" > "${ACTIVE_FILE}"
   chmod 600 "${ACTIVE_FILE}"
   echo "omega-exit '${NODE}' (${LABEL}) ENABLED on 127.0.0.1:${PORT}."
-  if [ "${FLAG}" != "--from-auto" ]; then
+  if [ "${FLAG}" != "--from-auto" ] && [ "${FLAG}" != "--no-geo" ]; then
     show_geo || true
   fi
 }
@@ -585,12 +585,77 @@ cmd_status() {
   fi
 }
 
+cmd_status_brief() {
+  local P_ST="OFF" A_ST="OFF" W_ST="OFF" CUR="none"
+  if [ "${OS}" = "Darwin" ]; then
+    launchctl print "gui/${UID_NUM}/com.omega.exit" >/dev/null 2>&1 && P_ST="ON"
+    launchctl print "gui/${UID_NUM}/com.omega.exit.auto" >/dev/null 2>&1 && A_ST="ON"
+    if [ "$(networksetup -getsocksfirewallproxy "${OMEGA_EXIT_NET_SERVICE:-Wi-Fi}" 2>/dev/null | awk '/^Enabled:/{print $2}')" = "Yes" ]; then
+      W_ST="ON"
+    fi
+  else
+    if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then P_ST="ON"; fi
+  fi
+  CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo none)"
+  printf 'proxy=%s\tauto=%s\twifi=%s\tactive=%s\n' "${P_ST}" "${A_ST}" "${W_ST}" "${CUR}"
+}
+
+cmd_geo() {
+  local CUR
+  CUR="$(cat "${ACTIVE_FILE}" 2>/dev/null || echo "")"
+  if [ -z "${CUR}" ] || ! nc -z 127.0.0.1 "${PORT}" >/dev/null 2>&1; then
+    echo "VPN is OFF (direct connection)."
+    return 0
+  fi
+  echo "Active: ${CUR}"
+  show_geo || echo "Unable to reach ipinfo.io through proxy."
+}
+
+cmd_probe_cache() {
+  local RTT_FILE="${OMEGA_EXIT_RTT_FILE:-/tmp/omega-exit-rtts.tsv}"
+  local OUT
+  OUT="$(OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" probe)"
+  printf '%s\n' "${OUT}"
+  printf '%s\n' "${OUT}" | awk 'NR>1 && NF>=4 {
+    if ($2 == "DOWN") { printf "%s\tDOWN\t0\n", $1 }
+    else { printf "%s\t%s %s\t1\n", $1, $2, $3 }
+  }' > "${RTT_FILE}.tmp"
+  mv -f "${RTT_FILE}.tmp" "${RTT_FILE}"
+}
+
+cmd_proxy_toggle() {
+  if [ "${OS}" != "Darwin" ]; then
+    echo "System proxy toggle is macOS-only."
+    return 0
+  fi
+  local SVC="${OMEGA_EXIT_NET_SERVICE:-Wi-Fi}"
+  local EN
+  EN="$(networksetup -getsocksfirewallproxy "${SVC}" 2>/dev/null | awk '/^Enabled:/{print $2}')"
+  if [ "${EN}" = "Yes" ]; then
+    networksetup -setsocksfirewallproxystate "${SVC}" off
+    echo "Wi-Fi SOCKS5 proxy: OFF"
+  else
+    local SRV PRT
+    SRV="$(networksetup -getsocksfirewallproxy "${SVC}" 2>/dev/null | awk '/^Server:/{print $2}')"
+    PRT="$(networksetup -getsocksfirewallproxy "${SVC}" 2>/dev/null | awk '/^Port:/{print $2}')"
+    if [ "${SRV}" != "127.0.0.1" ] || [ "${PRT}" != "${PORT}" ]; then
+      networksetup -setsocksfirewallproxy "${SVC}" 127.0.0.1 "${PORT}"
+    fi
+    networksetup -setsocksfirewallproxystate "${SVC}" on
+    echo "Wi-Fi SOCKS5 proxy: ON"
+  fi
+}
+
 CMD="${1:-help}"
 shift || true
 
 case "${CMD}" in
   init)       cmd_init "$@" ;;
   add-node)   cmd_add_node "$@" ;;
+  list)
+    ensure_dirs
+    awk -F'\t' 'NR>1 {printf "%-8s %s\n", $1, $2}' "${NODES_FILE}"
+    ;;
   on|use)     cmd_on "$@" ;;
   pool)       cmd_pool "$@" ;;
   auto|auto-on)
@@ -598,7 +663,9 @@ case "${CMD}" in
       start_auto_macos
       OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" force-print
       echo "Auto-router ENABLED (probes all configured nodes every 60s, 15ms hysteresis + failover)."
-      show_geo || true
+      if [ "${1:-}" != "--no-geo" ]; then
+        show_geo || true
+      fi
     else
       OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" switch
       echo "Selected fastest healthy node. Add a cron/systemd timer running '${AUTO_PY} switch' every 60s for continuous failover."
@@ -608,12 +675,16 @@ case "${CMD}" in
     stop_auto
     echo "Auto-router DISABLED (current exit node remains active)."
     ;;
-  system-on)  cmd_system_on "$@" ;;
-  system-off) cmd_system_off "$@" ;;
-  probe)      OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" probe ;;
-  chrome)     cmd_chrome ;;
-  speedtest)  cmd_speedtest ;;
-  status)     cmd_status ;;
+  system-on)    cmd_system_on "$@" ;;
+  system-off)   cmd_system_off "$@" ;;
+  proxy-toggle) cmd_proxy_toggle ;;
+  status-brief) cmd_status_brief ;;
+  geo|ip)       cmd_geo ;;
+  probe)        OMEGA_EXIT_CONFIG_DIR="${CONFIG_DIR}" python3 "${AUTO_PY}" probe ;;
+  probe-cache)  cmd_probe_cache ;;
+  chrome)       cmd_chrome ;;
+  speedtest)    cmd_speedtest ;;
+  status)       cmd_status ;;
   off)
     stop_auto
     stop_proxy
