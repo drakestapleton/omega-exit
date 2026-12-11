@@ -22,6 +22,10 @@ const EX_ST_OPEN ulong 2
 
 const EX_WBUF_STRIDE ulong 65536
 const EX_POLL_WIN ulong 1023
+const EX_EXPRESS_BYTES ulong 65536
+const EX_BULK_CHUNK ulong 8192
+const EX_SWEEP_BULK_BUDGET ulong 65536
+const EX_TUN_DRAIN_MAX ulong 64
 
 text ex_use "usage:\n  omega-exit-server keygen <prefix>\n  omega-exit-server selftest\n  omega-exit-server serve <bind_ip:port> --key <srv.key> --allow-peer <peers.pub|hex|any> [--workers K] [--max-conns N]\n"
 text ex_c_kgen "keygen"
@@ -59,6 +63,8 @@ global mx_app_eof ulong *
 global mx_wlen ulong *
 global mx_woff ulong *
 global mx_wbuf uchar *
+global mx_tx_bytes ulong *
+global mx_rr_cur ulong 1
 
 fn ex_arg_eq idx ulong want view uchar * to bool
 b = new uchar 512 0
@@ -242,11 +248,16 @@ er = enlarge mx_wbuf mul new_cap EX_WBUF_STRIDE
 if ne er 0
 ret false
 end
+er = enlarge mx_tx_bytes new_cap
+if ne er 0
+ret false
+end
 old_cap = get mx_cap 0
 i = old_cap
 while lt i new_cap bound 9223372036854775807
 put mx_fd i int -1
 put mx_st i EX_ST_FREE
+put mx_tx_bytes i 0
 i = add i 1
 end
 put mx_cap 0 new_cap
@@ -279,6 +290,7 @@ put mx_tun_eof i 0
 put mx_app_eof i 0
 put mx_wlen i 0
 put mx_woff i 0
+put mx_tx_bytes i 0
 ret long i
 end
 i = add i 1
@@ -297,6 +309,7 @@ put mx_tun_eof cap 0
 put mx_app_eof cap 0
 put mx_wlen cap 0
 put mx_woff cap 0
+put mx_tx_bytes cap 0
 ret long cap
 end
 
@@ -312,6 +325,7 @@ put mx_tun_eof slot 0
 put mx_app_eof slot 0
 put mx_wlen slot 0
 put mx_woff slot 0
+put mx_tx_bytes slot 0
 end
 
 fn mx_close_all to void
@@ -512,6 +526,24 @@ end
 ret true
 end
 
+fn mx_drain_tun cfd int to bool
+tpfd = new uchar 8 0
+if not mx_recv_from_tun cfd
+ret false
+end
+for d ulong 63 bound 64
+tn_set_pfd tpfd 0 cfd 1
+pr = pl_pollfds tpfd 8 0
+if le pr 0
+break
+end
+if not mx_recv_from_tun cfd
+ret false
+end
+end
+ret true
+end
+
 fn mx_step_conn cfd int slot ulong ev ulong to void
 emp = new uchar 1 0
 pkb = new uchar 4 0
@@ -538,8 +570,7 @@ end
 end
 end
 
-fn mx_step_open cfd int slot ulong ev ulong to bool
-io = new uchar 32768 0
+fn mx_step_open_wr cfd int slot ulong ev ulong to void
 emp = new uchar 1 0
 sid = get mx_sid slot
 ufd = get mx_fd slot
@@ -548,28 +579,45 @@ fr = mx_flush_wbuf slot
 if lt fr 0
 ign = tn_send_frame_sid cfd EX_F_MUX_CLOSE sid 0 emp 0
 mx_close_slot slot
-ret true
+ret
 end
 if eq get mx_wlen slot 0
 if ne get mx_tun_eof slot 0
 pl_shutdown_wr ufd
 if ne get mx_app_eof slot 0
 mx_close_slot slot
+ret
+end
+end
+end
+end
+end
+
+fn mx_step_open_rd cfd int slot ulong ev ulong max_chunk ulong max_burst ulong sent_out edit ulong 1 to bool
+io = new uchar 32768 0
+emp = new uchar 1 0
+if ne get mx_st slot EX_ST_OPEN
 ret true
 end
-end
-end
-end
+sid = get mx_sid slot
+ufd = get mx_fd slot
 if eq get mx_app_eof slot 0
 if ne and ev 25 0
-for burst ulong 4
-rn = pl_sock_recv_nb ufd io 0 TN_MAX_CHUNK
+chunk = max_chunk
+if gt chunk TN_MAX_CHUNK
+chunk = TN_MAX_CHUNK
+end
+for burst ulong max_burst bound 8
+rn = pl_sock_recv_nb ufd io 0 chunk
 if gt rn 0
-src = tn_send_frame_sid cfd EX_F_MUX_DATA sid 0 io ulong rn
+urn = ulong rn
+src = tn_send_frame_sid cfd EX_F_MUX_DATA sid 0 io urn
 if ne src OMTN_OK
 mx_close_slot slot
 ret false
 end
+put mx_tx_bytes slot add get mx_tx_bytes slot urn
+put sent_out 0 add get sent_out 0 urn
 else
 if eq rn 0
 put mx_app_eof slot 1
@@ -614,6 +662,8 @@ end
 fn mx_poll_pass cfd int include_tun bool tmo_ns long had_act edit ulong 1 to bool
 pfds = new uchar 8192 0
 pslot = new ulong 1024 0
+exp_sent = new ulong 1 0
+bulk_sent = new ulong 1 0
 cap = get mx_cap 0
 idx = ulong 0
 while or include_tun lt idx cap bound 9223372036854775807
@@ -655,12 +705,16 @@ ret false
 end
 if gt pr 0
 put had_act 0 1
+put exp_sent 0 0
+put bulk_sent 0 0
+has_tun = and gt n 0 eq ul_get_u32 pfds 0 ulong cfd
+note Pass 1: drain inbound tunnel frames, complete connects, flush upstream writes, and serve express (<64KiB) streams first
 k = ulong 0
 while lt k n bound 1024
 rev = ul_get_u16 pfds add mul k 8 6
 if ne rev 0
-if and eq k 0 eq ul_get_u32 pfds 0 ulong cfd
-if not mx_recv_from_tun cfd
+if and eq k 0 has_tun
+if not mx_drain_tun cfd
 ret false
 end
 else
@@ -669,14 +723,48 @@ if eq get mx_st sl EX_ST_CONN
 mx_step_conn cfd sl rev
 else
 if eq get mx_st sl EX_ST_OPEN
-if not mx_step_open cfd sl rev
+mx_step_open_wr cfd sl rev
+if eq get mx_st sl EX_ST_OPEN
+if lt get mx_tx_bytes sl EX_EXPRESS_BYTES
+if not mx_step_open_rd cfd sl rev 16384 2 exp_sent
 ret false
 end
 end
 end
 end
 end
+end
+end
 k = add k 1
+end
+note Pass 2: pace bulk (>=64KiB) streams round-robin under EX_SWEEP_BULK_BUDGET so control and small streams never starve
+if gt n 0
+k = rem get mx_rr_cur 0 n
+step = ulong 0
+while lt step n bound 1024
+if not and eq k 0 has_tun
+rev = ul_get_u16 pfds add mul k 8 6
+if ne rev 0
+sl = get pslot k
+if eq get mx_st sl EX_ST_OPEN
+if ge get mx_tx_bytes sl EX_EXPRESS_BYTES
+if not mx_step_open_rd cfd sl rev EX_BULK_CHUNK 1 bulk_sent
+ret false
+end
+put mx_rr_cur 0 rem add k 1 n
+if ge get bulk_sent 0 EX_SWEEP_BULK_BUDGET
+break
+end
+end
+end
+end
+end
+k = add k 1
+if ge k n
+k = ulong 0
+end
+step = add step 1
+end
 end
 end
 end
